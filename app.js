@@ -14,15 +14,16 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// True tail-mounted camera offsets (close to tail fin, looking forward along nose)
-const TAIL_MOUNT_DIST_M = 34;
-const TAIL_MOUNT_ALT_OFFSET_M = 10;
-const TAIL_MOUNT_PITCH_DEG = 82;
+// Camera offsets in meters from aircraft center
+// Tail: right behind tail fin looking forward along flight path
+const TAIL_OFFSET_M = 55;
+const TAIL_ZOOM = 15.2;
+const TAIL_PITCH_DEG = 68;
 
-// Underbody view looking down past belly toward ground
-const UNDERBODY_DIST_M = 45;
-const UNDERBODY_ALT_DROP_M = 18;
-const UNDERBODY_PITCH_DEG = 22;
+// Underbody: slightly ahead/below looking back & down toward belly + ground
+const UNDERBODY_OFFSET_M = 75;
+const UNDERBODY_ZOOM = 14.4;
+const UNDERBODY_PITCH_DEG = 35;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -36,7 +37,6 @@ const MIN_SCALED_ALT_M = 60;
 const MAX_SCALED_ALT_M = 1600;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
 
-// Common reference airports for fallback route/airport identification
 const KNOWN_AIRPORTS = [
   { code: 'DNAA', name: 'Abuja Nnamdi Azikiwe', lat: 9.007, lon: 7.263 },
   { code: 'DNMM', name: 'Lagos Murtala Muhammed', lat: 6.577, lon: 3.321 },
@@ -366,7 +366,7 @@ function findNearestAirport(lat, lon) {
       best = ap;
     }
   }
-  return best && bestDist <= 450000 ? best : null;
+  return best && bestDist <= 600000 ? best : null;
 }
 
 function formatAirportLabel(code, fallbackLat, fallbackLon, fallbackRole) {
@@ -750,7 +750,6 @@ const map = new mapboxgl.Map({
   antialias: true
 });
 
-// Compass control placed next to the bottom-left info box
 const compassControl = new mapboxgl.NavigationControl({
   showCompass: true,
   showZoom: false,
@@ -784,11 +783,12 @@ function dockInfoBoxBottomLeft() {
     hud.style.right = 'auto';
     hud.style.width = '296px';
     hud.style.maxWidth = 'calc(100vw - 85px)';
-    hud.style.zIndex = '31';
+    hud.style.zIndex = '35';
+    hud.style.pointerEvents = 'auto';
   }
 }
 
-// Switch to Free Orbit automatically when the user manually drags so camera never fights user orbit
+// Switch to Free Orbit when the user drags/rotates manually
 map.on('dragstart', () => {
   if (selectedFlight && cameraMode !== 'free') {
     cameraMode = 'free';
@@ -965,7 +965,7 @@ function ensureTopRightRegionDropdown() {
   panel.style.position = 'fixed';
   panel.style.top = '14px';
   panel.style.right = '14px';
-  panel.style.zIndex = '30';
+  panel.style.zIndex = '35';
   panel.style.width = '240px';
   panel.style.padding = '8px 10px';
   panel.style.borderRadius = '10px';
@@ -1028,29 +1028,28 @@ function ensureTopRightRegionDropdown() {
   updateTopRightStatus();
 }
 
-function setCamMode(mode) {
-  cameraMode = mode;
-  syncCameraModeButtons();
-  if (selectedFlight && mode !== 'free') {
-    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), false);
-    map.triggerRepaint();
-  }
-}
-
 function syncCameraModeButtons() {
-  const buttons = [
-    { id: 'cam-mode-tail', mode: 'tail' },
-    { id: 'cam-mode-free', mode: 'free' },
-    { id: 'cam-mode-under', mode: 'underbody' }
-  ];
-  buttons.forEach(({ id, mode }) => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    const active = cameraMode === mode;
-    btn.style.border = `1px solid ${active ? '#38bdf8' : 'rgba(148,163,184,0.3)'}`;
-    btn.style.background = active ? '#0284c7' : 'rgba(30,41,59,0.9)';
+  document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
+    const active = btn.getAttribute('data-cam-mode') === cameraMode;
+    btn.style.border = active ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.3)';
+    btn.style.background = active ? '#0284c7' : '#1e293b';
+    btn.style.color = '#f8fafc';
   });
 }
+
+// Document-level delegation ensures camera switching always works reliably
+document.addEventListener('click', (e) => {
+  const target = e.target instanceof Element ? e.target.closest('[data-cam-mode]') : null;
+  if (!target) return;
+  const mode = target.getAttribute('data-cam-mode');
+  if (!mode || !selectedFlight) return;
+  cameraMode = mode;
+  syncCameraModeButtons();
+  if (mode !== 'free') {
+    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight));
+    map.triggerRepaint();
+  }
+});
 
 function ensurePersistentCameraBar(parentEl) {
   let bar = document.getElementById('cam-mode-bar');
@@ -1058,27 +1057,15 @@ function ensurePersistentCameraBar(parentEl) {
     bar = document.createElement('div');
     bar.id = 'cam-mode-bar';
     bar.style.cssText =
-      'padding:6px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:4px;';
+      'padding:6px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.25);display:flex;align-items:center;justify-content:space-between;gap:4px;pointer-events:auto;';
     bar.innerHTML = `
       <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">Cam</span>
       <div style="display:flex;gap:4px;">
-        <button id="cam-mode-tail" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
-        <button id="cam-mode-free" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
-        <button id="cam-mode-under" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
+        <button data-cam-mode="tail" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
+        <button data-cam-mode="free" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
+        <button data-cam-mode="underbody" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
       </div>
     `;
-    bar.querySelector('#cam-mode-tail').addEventListener('click', (e) => {
-      e.stopPropagation();
-      setCamMode('tail');
-    });
-    bar.querySelector('#cam-mode-free').addEventListener('click', (e) => {
-      e.stopPropagation();
-      setCamMode('free');
-    });
-    bar.querySelector('#cam-mode-under').addEventListener('click', (e) => {
-      e.stopPropagation();
-      setCamMode('underbody');
-    });
   }
   if (parentEl && bar.parentElement !== parentEl) {
     parentEl.appendChild(bar);
@@ -1181,60 +1168,31 @@ async function hydrateRouteForSelectedFlight(flight) {
   }
 }
 
-function updateAircraftCamera(flight, liveState, smoothLerp = true) {
+// Uses clean jumpTo without setFreeCameraOptions so the camera never clips inside the 3D plane
+function updateAircraftCamera(flight, liveState) {
   if (!flight || cameraMode === 'free') return;
 
   try {
-    const scaledAlt = getScaledModelAltitudeMeters(liveState);
-
-    let camLatLng;
-    let camAltMeters;
-    let pitchDeg;
-    let bearingDeg = flight.heading;
-
     if (cameraMode === 'underbody') {
-      // Positioned slightly forward/under the aircraft looking back & down at belly + ground below
-      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_DIST_M);
-      camLatLng = fwdPt;
-      camAltMeters = Math.max(20, scaledAlt - UNDERBODY_ALT_DROP_M);
-      pitchDeg = UNDERBODY_PITCH_DEG;
-      bearingDeg = (flight.heading + 180) % 360;
+      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_OFFSET_M);
+      map.jumpTo({
+        center: [fwdPt.lng, fwdPt.lat],
+        zoom: UNDERBODY_ZOOM,
+        pitch: UNDERBODY_PITCH_DEG,
+        bearing: (flight.heading + 180) % 360
+      });
     } else {
-      // Mounted right at the tail looking forward along the aircraft's heading
       const backBearingDeg = (flight.heading + 180) % 360;
-      camLatLng = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_MOUNT_DIST_M);
-      camAltMeters = scaledAlt + TAIL_MOUNT_ALT_OFFSET_M;
-      pitchDeg = TAIL_MOUNT_PITCH_DEG;
-      bearingDeg = flight.heading;
+      const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_OFFSET_M);
+      map.jumpTo({
+        center: [tailPt.lng, tailPt.lat],
+        zoom: TAIL_ZOOM,
+        pitch: TAIL_PITCH_DEG,
+        bearing: flight.heading
+      });
     }
-
-    const targetCamPos = mapboxgl.MercatorCoordinate.fromLngLat(
-      [camLatLng.lng, camLatLng.lat],
-      camAltMeters
-    );
-
-    const cam = map.getFreeCameraOptions();
-    if (smoothLerp && cam.position) {
-      const alpha = 0.25;
-      cam.position = new mapboxgl.MercatorCoordinate(
-        cam.position.x + (targetCamPos.x - cam.position.x) * alpha,
-        cam.position.y + (targetCamPos.y - cam.position.y) * alpha,
-        cam.position.z + (targetCamPos.z - cam.position.z) * alpha
-      );
-    } else {
-      cam.position = targetCamPos;
-    }
-
-    cam.setPitchBearing(pitchDeg, bearingDeg);
-    map.setFreeCameraOptions(cam);
   } catch {
-    map.easeTo({
-      center: [liveState.lng, liveState.lat],
-      zoom: cameraMode === 'underbody' ? 14.2 : 14.5,
-      pitch: cameraMode === 'underbody' ? UNDERBODY_PITCH_DEG : TAIL_MOUNT_PITCH_DEG,
-      bearing: flight.heading,
-      duration: 200
-    });
+    // Ignore transient map style transition states
   }
 }
 
@@ -1253,7 +1211,7 @@ function selectFlight(flight) {
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, liveState);
   hydrateRouteForSelectedFlight(selectedFlight);
-  updateAircraftCamera(selectedFlight, liveState, false);
+  updateAircraftCamera(selectedFlight, liveState);
   map.triggerRepaint();
 }
 
@@ -1315,7 +1273,7 @@ function stepLiveMotion(nowMs) {
     };
 
     if (cameraMode !== 'free') {
-      updateAircraftCamera(selectedFlight, state, true);
+      updateAircraftCamera(selectedFlight, state);
     }
 
     syncFlightPathsLayer();
