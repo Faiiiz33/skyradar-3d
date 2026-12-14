@@ -14,16 +14,15 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Camera offsets in meters from aircraft center
-// Tail: right behind tail fin looking forward along flight path
-const TAIL_OFFSET_M = 55;
-const TAIL_ZOOM = 15.2;
-const TAIL_PITCH_DEG = 68;
+// Tail cam: shallow/level angle along tail looking forward (Mapbox pitch: 0=nadir down, ~82=forward horizon)
+const TAIL_OFFSET_M = 48;
+const TAIL_ZOOM = 15.0;
+const TAIL_PITCH_DEG = 82;
 
-// Underbody: slightly ahead/below looking back & down toward belly + ground
-const UNDERBODY_OFFSET_M = 75;
-const UNDERBODY_ZOOM = 14.4;
-const UNDERBODY_PITCH_DEG = 35;
+// Underbody cam: high pitch (shallow tilt) looking forward/under toward ground & belly, not top-down nadir
+const UNDERBODY_OFFSET_M = 65;
+const UNDERBODY_ZOOM = 14.6;
+const UNDERBODY_PITCH_DEG = 84;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -32,10 +31,10 @@ const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
 
-// Scaled altitude range (in meters above ground) so high-altitude jets render cleanly on Mapbox
-const MIN_SCALED_ALT_M = 60;
+// Scaled altitude range: touches 0m when real aircraft is on ground / landing (~<= 25m / ~80ft)
 const MAX_SCALED_ALT_M = 1600;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
+const GROUND_THRESHOLD_M = 25;
 
 const KNOWN_AIRPORTS = [
   { code: 'DNAA', name: 'Abuja Nnamdi Azikiwe', lat: 9.007, lon: 7.263 },
@@ -408,11 +407,14 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const lat = Number(raw.lat ?? raw.latitude);
 
   let altMeters = 3000;
-  if (raw.alt != null && Number.isFinite(Number(raw.alt))) {
+  const onGround = raw.alt_baro === 'ground' || raw.on_ground === true;
+  if (onGround) {
+    altMeters = 0;
+  } else if (raw.alt != null && Number.isFinite(Number(raw.alt))) {
     altMeters = Math.round(Number(raw.alt));
   } else if (raw.baro_altitude != null && Number.isFinite(Number(raw.baro_altitude))) {
     altMeters = Math.round(Number(raw.baro_altitude));
-  } else if (raw.alt_baro != null && raw.alt_baro !== 'ground' && Number.isFinite(Number(raw.alt_baro))) {
+  } else if (raw.alt_baro != null && Number.isFinite(Number(raw.alt_baro))) {
     altMeters = Math.round(Number(raw.alt_baro) * FEET_TO_METERS);
   }
 
@@ -431,7 +433,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const typeCode = raw.t ? String(raw.t).trim() : 'A350';
 
   const rawVRate = Number(raw.baro_rate ?? raw.geom_rate ?? raw.verticalRateFpm ?? 0);
-  const verticalRateFpm = Number.isFinite(rawVRate) ? Math.round(rawVRate) : 0;
+  const verticalRateFpm = onGround ? 0 : Number.isFinite(rawVRate) ? Math.round(rawVRate) : 0;
 
   let hash = 0;
   for (let i = 0; i < hex.length; i++) {
@@ -453,6 +455,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
     baseLng: lng,
     baseLat: lat,
     baseAltMeters: Number.isFinite(altMeters) ? Math.max(0, altMeters) : 3000,
+    onGround,
     lastUpdateMs: fetchedAtMs,
     departureMs: fetchedAtMs - elapsedAssumedSec * 1000,
     etaMs: fetchedAtMs + remainingAssumedSec * 1000,
@@ -477,7 +480,7 @@ function computeFlightState(flight) {
 
   const pos =
     distMoved <= 0.1 || !Number.isFinite(flight.heading)
-      ? { lng: flight.lng, lat: flight.lat }
+      ? { lng: flight.baseLng ?? flight.lng, lat: flight.baseLat ?? flight.lat }
       : destinationPoint(
           flight.baseLat ?? flight.lat,
           flight.baseLng ?? flight.lng,
@@ -487,7 +490,10 @@ function computeFlightState(flight) {
 
   const baseAlt = flight.baseAltMeters ?? flight.alt ?? 3000;
   const vRateMps = ((flight.verticalRateFpm || 0) * FEET_TO_METERS) / 60;
-  const liveAlt = Math.max(50, Math.min(13500, Math.round(baseAlt + vRateMps * elapsedSec)));
+  const liveAlt =
+    flight.onGround || baseAlt <= 5
+      ? 0
+      : Math.max(0, Math.min(13500, Math.round(baseAlt + vRateMps * elapsedSec)));
 
   return {
     lng: pos.lng,
@@ -496,10 +502,12 @@ function computeFlightState(flight) {
   };
 }
 
-function getScaledModelAltitudeMeters(flight) {
-  const realAlt = Math.max(0, Number(flight?.alt ?? 0));
+// Touches 0m on the ground / landing so the 3D plane meets the terrain cleanly
+function getScaledModelAltitudeMeters(stateOrFlight) {
+  const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
+  if (realAlt <= GROUND_THRESHOLD_M) return 0;
   const ratio = Math.min(1, realAlt / REFERENCE_MAX_REAL_ALT_M);
-  return Math.round(MIN_SCALED_ALT_M + ratio * (MAX_SCALED_ALT_M - MIN_SCALED_ALT_M));
+  return Math.round(ratio * MAX_SCALED_ALT_M);
 }
 
 function getFlightProgressAndRoute(flight, currentPos) {
@@ -575,8 +583,9 @@ let livePollTimer = null;
 let isFetching = false;
 let lastHudTickMs = 0;
 let lastGeoJsonSyncMs = 0;
+let lastCamUpdateMs = 0;
+let isProgrammaticCameraMove = false;
 
-// Hover tooltip element for FR24-like callsign hover
 const hoverTooltip = document.createElement('div');
 hoverTooltip.style.position = 'fixed';
 hoverTooltip.style.pointerEvents = 'none';
@@ -788,9 +797,9 @@ function dockInfoBoxBottomLeft() {
   }
 }
 
-// Switch to Free Orbit when the user drags/rotates manually
+// Switch to Free Orbit only when the user manually drags/rotates (not on programmatic camera moves)
 map.on('dragstart', () => {
-  if (selectedFlight && cameraMode !== 'free') {
+  if (!isProgrammaticCameraMove && selectedFlight && cameraMode !== 'free') {
     cameraMode = 'free';
     syncCameraModeButtons();
   }
@@ -910,11 +919,10 @@ const plane3DLayer = {
       const compassYawRad = THREE.MathUtils.degToRad(
         -(selectedFlight.heading + MODEL_NOSE_OFFSET_DEG)
       );
-      const climbPitchRad = THREE.MathUtils.clamp(
-        ((selectedFlight.verticalRateFpm || 0) / 3000) * 0.12,
-        -0.16,
-        0.16
-      );
+      const climbPitchRad =
+        scaledAlt <= 0
+          ? 0
+          : THREE.MathUtils.clamp(((selectedFlight.verticalRateFpm || 0) / 3000) * 0.12, -0.16, 0.16);
 
       const rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2 + climbPitchRad);
       const rotY = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 1, 0), compassYawRad);
@@ -1037,7 +1045,6 @@ function syncCameraModeButtons() {
   });
 }
 
-// Document-level delegation ensures camera switching always works reliably
 document.addEventListener('click', (e) => {
   const target = e.target instanceof Element ? e.target.closest('[data-cam-mode]') : null;
   if (!target) return;
@@ -1046,8 +1053,7 @@ document.addEventListener('click', (e) => {
   cameraMode = mode;
   syncCameraModeButtons();
   if (mode !== 'free') {
-    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight));
-    map.triggerRepaint();
+    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
   }
 });
 
@@ -1080,7 +1086,8 @@ function updateFlightHud(flight, currentState) {
   const scaledAlt = getScaledModelAltitudeMeters(currentState);
   const realAltFt = Math.round(currentState.alt / FEET_TO_METERS);
   const vRate = flight.verticalRateFpm || 0;
-  const vRateLabel = vRate > 0 ? `+${vRate} fpm` : vRate < 0 ? `${vRate} fpm` : '0 fpm';
+  const vRateLabel =
+    scaledAlt <= 0 ? 'On Ground / Landing' : vRate > 0 ? `+${vRate} fpm` : vRate < 0 ? `${vRate} fpm` : '0 fpm';
   const routeInfo = getFlightProgressAndRoute(flight, currentState);
 
   const callsignEl = document.getElementById('flight-callsign');
@@ -1168,20 +1175,27 @@ async function hydrateRouteForSelectedFlight(flight) {
   }
 }
 
-// Uses clean jumpTo without setFreeCameraOptions so the camera never clips inside the 3D plane
-function updateAircraftCamera(flight, liveState) {
+function updateAircraftCamera(flight, liveState, force = false) {
   if (!flight || cameraMode === 'free') return;
 
+  const now = performance.now();
+  // Throttle camera jumps to ~30fps so Mapbox doesn't fight frame rendering and jitter
+  if (!force && now - lastCamUpdateMs < 33) return;
+  lastCamUpdateMs = now;
+
+  isProgrammaticCameraMove = true;
   try {
     if (cameraMode === 'underbody') {
+      // Positioned slightly ahead along heading at shallow pitch looking forward/under toward ground below
       const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_OFFSET_M);
       map.jumpTo({
         center: [fwdPt.lng, fwdPt.lat],
         zoom: UNDERBODY_ZOOM,
         pitch: UNDERBODY_PITCH_DEG,
-        bearing: (flight.heading + 180) % 360
+        bearing: flight.heading
       });
     } else {
+      // Tail cam: behind aircraft looking forward with reduced (shallower/more horizon-level) pitch
       const backBearingDeg = (flight.heading + 180) % 360;
       const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_OFFSET_M);
       map.jumpTo({
@@ -1191,8 +1205,10 @@ function updateAircraftCamera(flight, liveState) {
         bearing: flight.heading
       });
     }
-  } catch {
-    // Ignore transient map style transition states
+  } finally {
+    queueMicrotask(() => {
+      isProgrammaticCameraMove = false;
+    });
   }
 }
 
@@ -1211,8 +1227,7 @@ function selectFlight(flight) {
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, liveState);
   hydrateRouteForSelectedFlight(selectedFlight);
-  updateAircraftCamera(selectedFlight, liveState);
-  map.triggerRepaint();
+  updateAircraftCamera(selectedFlight, liveState, true);
 }
 
 function clearSelectedFlight() {
@@ -1233,7 +1248,6 @@ function clearSelectedFlight() {
   if (clearBtn) clearBtn.classList.add('hidden');
   dockInfoBoxBottomLeft();
   dockCompassNextToInfoBox();
-  map.triggerRepaint();
 }
 
 const clearBtnEl = document.getElementById('clear-3d-btn');
@@ -1257,7 +1271,7 @@ function stepLiveMotion(nowMs) {
     flight.alt = state.alt;
   });
 
-  if (nowMs - lastGeoJsonSyncMs >= 100) {
+  if (nowMs - lastGeoJsonSyncMs >= 150) {
     lastGeoJsonSyncMs = nowMs;
     syncPlaneSymbolLayer();
   }
@@ -1273,14 +1287,12 @@ function stepLiveMotion(nowMs) {
     };
 
     if (cameraMode !== 'free') {
-      updateAircraftCamera(selectedFlight, state);
+      updateAircraftCamera(selectedFlight, state, false);
     }
-
-    syncFlightPathsLayer();
-    map.triggerRepaint();
 
     if (nowMs - lastHudTickMs > 1000) {
       lastHudTickMs = nowMs;
+      syncFlightPathsLayer();
       updateFlightHud(selectedFlight, state);
     }
   }
@@ -1336,7 +1348,6 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
       updateFlightHud(selectedFlight, state);
     }
     syncFlightPathsLayer();
-    map.triggerRepaint();
   }
 }
 
