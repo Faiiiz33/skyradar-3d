@@ -16,7 +16,7 @@ const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
-const MAX_LIVE_FLIGHTS = 120;
+const MAX_LIVE_FLIGHTS = 1000;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
@@ -240,6 +240,7 @@ let livePollTimer = null;
 let moveDebounceTimer = null;
 let isFetchingFlights = false;
 let lastHudTickMs = 0;
+let lastGeoJsonSyncMs = 0;
 
 // Hover tooltip element for FR24-like callsign hover
 const hoverTooltip = document.createElement('div');
@@ -821,7 +822,10 @@ function stepLiveMotion(nowMs) {
     flight.lat = pos.lat;
   });
 
-  syncPlaneSymbolLayer();
+  if (nowMs - lastGeoJsonSyncMs >= 100) {
+    lastGeoJsonSyncMs = nowMs;
+    syncPlaneSymbolLayer();
+  }
 
   if (selectedFlight) {
     const updated = flights.find((f) => f.id === selectedFlight.id) || selectedFlight;

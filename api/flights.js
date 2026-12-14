@@ -1,10 +1,14 @@
 const GLOBAL_SWEEP_POINTS = [
-  { lat: 9.007, lon: 7.263, dist: 250 },   // West Africa / Abuja
-  { lat: 48.856, lon: 2.352, dist: 250 },  // Western Europe
-  { lat: 51.5, lon: -0.12, dist: 250 },    // UK
-  { lat: 25.253, lon: 55.365, dist: 250 },  // Gulf / UAE
-  { lat: 40.641, lon: -73.778, dist: 250 }, // US East Coast
-  { lat: 35.676, lon: 139.65, dist: 250 }   // East Asia
+  { lat: 9.007, lon: 7.263, dist: 250 },    // West Africa / Abuja
+  { lat: 48.856, lon: 2.352, dist: 250 },   // Paris / Western Europe
+  { lat: 51.5, lon: -0.12, dist: 250 },     // UK
+  { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt / Central Europe
+  { lat: 25.253, lon: 55.365, dist: 250 },   // UAE / Gulf
+  { lat: 40.641, lon: -73.778, dist: 250 },  // US East Coast
+  { lat: 41.978, lon: -87.904, dist: 250 },  // US Midwest
+  { lat: 33.942, lon: -118.408, dist: 250 }, // US West Coast
+  { lat: 35.676, lon: 139.65, dist: 250 },   // Tokyo / East Asia
+  { lat: 1.359, lon: 103.989, dist: 250 }    // Singapore / SE Asia
 ];
 
 let sweepIndex = 0;
@@ -17,7 +21,6 @@ export default async function handler(req, res) {
     'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
-  // Optional single callsign route lookup via OpenSky metadata endpoint
   const routeCallsign = req.query?.routeCallsign
     ? String(req.query.routeCallsign).trim().toUpperCase()
     : '';
@@ -61,11 +64,10 @@ export default async function handler(req, res) {
   }
 
   if (globalMode || targets.length === 0) {
-    const p1 = GLOBAL_SWEEP_POINTS[sweepIndex % GLOBAL_SWEEP_POINTS.length];
-    const p2 = GLOBAL_SWEEP_POINTS[(sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length];
-    const p3 = GLOBAL_SWEEP_POINTS[(sweepIndex + 2) % GLOBAL_SWEEP_POINTS.length];
-    sweepIndex = (sweepIndex + 2) % GLOBAL_SWEEP_POINTS.length;
-    targets.push(p1, p2, p3);
+    for (let i = 0; i < 4; i++) {
+      targets.push(GLOBAL_SWEEP_POINTS[(sweepIndex + i) % GLOBAL_SWEEP_POINTS.length]);
+    }
+    sweepIndex = (sweepIndex + 4) % GLOBAL_SWEEP_POINTS.length;
   }
 
   async function fetchPoint(pt) {
@@ -78,7 +80,7 @@ export default async function handler(req, res) {
       try {
         const response = await fetch(url, {
           headers,
-          signal: AbortSignal.timeout(4000)
+          signal: AbortSignal.timeout(4500)
         });
         if (!response.ok) continue;
 
@@ -87,7 +89,7 @@ export default async function handler(req, res) {
 
         const items = data.ac
           .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
-          .slice(0, 35)
+          .slice(0, 120)
           .map((item) => ({
             hex: item.hex,
             flight: item.flight,
@@ -121,9 +123,9 @@ export default async function handler(req, res) {
       if (seen.has(key)) continue;
       seen.add(key);
       ac.push(item);
-      if (ac.length >= 120) break;
+      if (ac.length >= 600) break;
     }
-    if (ac.length >= 120) break;
+    if (ac.length >= 600) break;
   }
 
   return res.status(200).json({ ac, fetchedAt: Date.now() });
