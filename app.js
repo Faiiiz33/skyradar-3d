@@ -16,18 +16,17 @@ if (!mapboxgl.accessToken) {
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Per-model offsets (in degrees) relative to MODEL_NOSE_OFFSET_DEG.
-// +90 rotates models that face right back to match forward nose alignment.
 const MODEL_NOSE_OFFSETS = {
   a320: 0,
-  a340: 90,
-  a350: 90,
-  a380: 90,
-  b737: 90,
-  b787: 90,
-  b777: 90,
-  b747: 90,
-  regional: 90,
-  cessna: 90
+  a340: -90,
+  a350: -90,
+  a380: -90,
+  b737: -90,
+  b787: -90,
+  b777: -90,
+  b747: -90,
+  regional: -90,
+  cessna: -90
 };
 
 function getModelNoseOffsetDeg(modelKey) {
@@ -923,8 +922,8 @@ function getEffectiveCameraValues(flight) {
   const heading = Number(flight?.heading ?? 0);
   const altMeters = Math.max(0, Number(flight?.alt ?? 0));
   const altFactor = clampVal(altMeters / 12000, 0, 1);
-  const dynamicTailZoom = TAIL_ZOOM - altFactor * 1.8;
-  const dynamicTailPitch = TAIL_PITCH - altFactor * 12;
+  const dynamicTailZoom = TAIL_ZOOM - altFactor * 0.9;
+  const dynamicTailPitch = Math.min(TAIL_PITCH, 64) - altFactor * 10;
 
   if (cameraMode === 'free') {
     return {
@@ -935,7 +934,7 @@ function getEffectiveCameraValues(flight) {
   }
   if (cameraMode === 'underbody') {
     return {
-      zoom: clampVal(UNDERBODY_ZOOM - altFactor * 1.5, 11, 18.5),
+      zoom: clampVal(UNDERBODY_ZOOM - altFactor * 0.8, 11, 18.5),
       bearing: normalizeBearingDeg(heading + UNDERBODY_SIDE_ANGLE_DEG),
       pitch: UNDERBODY_PITCH
     };
@@ -963,7 +962,7 @@ function syncCameraSliderUI() {
   const aVal = document.getElementById('cam-angle-val');
 
   if (cameraMode === 'tail') {
-    if (hInput) { hInput.min = '-3.0'; hInput.max = '2.5'; hInput.step = '0.1'; hInput.value = String(tailOffsets.zoomDelta.toFixed(1)); }
+    if (hInput) { hInput.min = '-5.0'; hInput.max = '4.0'; hInput.step = '0.1'; hInput.value = String(tailOffsets.zoomDelta.toFixed(1)); }
     if (dInput) { dInput.min = '-180'; dInput.max = '180'; dInput.step = '1'; dInput.value = String(tailOffsets.dirDeltaDeg); }
     if (aInput) { aInput.min = '-55'; aInput.max = '10'; aInput.step = '1'; aInput.value = String(tailOffsets.angleDeltaDeg); }
     if (hVal) hVal.textContent = `${tailOffsets.zoomDelta > 0 ? '+' : ''}${tailOffsets.zoomDelta.toFixed(1)}z`;
@@ -972,7 +971,7 @@ function syncCameraSliderUI() {
   } else if (cameraMode === 'free') {
     if (hInput) { hInput.min = '11.5'; hInput.max = '18.0'; hInput.step = '0.1'; hInput.value = String(freeCamState.zoom.toFixed(1)); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
-    if (aInput) { dInput.min = '0'; dInput.max = '80'; dInput.step = '1'; dInput.value = String(freeCamState.pitch); }
+    if (aInput) { aInput.min = '0'; aInput.max = '80'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
     if (hVal) hVal.textContent = `z${freeCamState.zoom.toFixed(1)}`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
