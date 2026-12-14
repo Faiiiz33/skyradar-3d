@@ -34,10 +34,10 @@ const REGIONS = [
     center: [-77.0, 38.0],
     zoom: 4.3,
     hubs: [
-      { lat: 40.641, lon: -73.778, dist: 250 }, // New York
-      { lat: 38.944, lon: -77.456, dist: 250 }, // Washington DC / Mid-Atlantic
-      { lat: 33.64, lon: -84.427, dist: 250 },  // Atlanta
-      { lat: 25.795, lon: -80.29, dist: 250 }   // Miami
+      { lat: 40.641, lon: -73.778, dist: 250 },
+      { lat: 38.944, lon: -77.456, dist: 250 },
+      { lat: 33.64, lon: -84.427, dist: 250 },
+      { lat: 25.795, lon: -80.29, dist: 250 }
     ]
   },
   {
@@ -46,10 +46,10 @@ const REGIONS = [
     center: [-94.0, 38.5],
     zoom: 4.2,
     hubs: [
-      { lat: 41.978, lon: -87.904, dist: 250 }, // Chicago
-      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / Texas
-      { lat: 29.984, lon: -95.341, dist: 250 }, // Houston
-      { lat: 39.861, lon: -104.673, dist: 250 } // Denver
+      { lat: 41.978, lon: -87.904, dist: 250 },
+      { lat: 32.897, lon: -97.038, dist: 250 },
+      { lat: 29.984, lon: -95.341, dist: 250 },
+      { lat: 39.861, lon: -104.673, dist: 250 }
     ]
   },
   {
@@ -58,25 +58,38 @@ const REGIONS = [
     center: [-118.5, 39.5],
     zoom: 4.2,
     hubs: [
-      { lat: 33.942, lon: -118.408, dist: 250 },// Los Angeles
-      { lat: 37.619, lon: -122.375, dist: 250 },// San Francisco
-      { lat: 33.434, lon: -112.012, dist: 250 },// Phoenix
-      { lat: 47.449, lon: -122.309, dist: 250 } // Seattle
+      { lat: 33.942, lon: -118.408, dist: 250 },
+      { lat: 37.619, lon: -122.375, dist: 250 },
+      { lat: 33.434, lon: -112.012, dist: 250 },
+      { lat: 47.449, lon: -122.309, dist: 250 }
     ]
   },
 
-  // Rest of Americas
+  // Canada, Mexico & South America
   {
-    id: 'na',
-    label: 'NA',
-    center: [-98.0, 46.0],
-    zoom: 3.3,
+    id: 'canada',
+    label: 'Canada',
+    center: [-102.0, 52.0],
+    zoom: 3.4,
     hubs: [
-      { lat: 43.677, lon: -79.631, dist: 250 }, // Toronto
-      { lat: 45.47, lon: -73.741, dist: 250 },  // Montreal
-      { lat: 49.195, lon: -123.182, dist: 250 },// Vancouver
-      { lat: 19.436, lon: -99.072, dist: 250 }, // Mexico City
-      { lat: 21.037, lon: -86.877, dist: 250 }  // Cancun
+      { lat: 43.677, lon: -79.631, dist: 250 },
+      { lat: 45.47, lon: -73.741, dist: 250 },
+      { lat: 51.114, lon: -114.02, dist: 250 },
+      { lat: 49.195, lon: -123.182, dist: 250 },
+      { lat: 53.31, lon: -113.58, dist: 250 }
+    ]
+  },
+  {
+    id: 'mexico',
+    label: 'Mexico',
+    center: [-101.5, 22.5],
+    zoom: 4.4,
+    hubs: [
+      { lat: 19.436, lon: -99.072, dist: 250 },
+      { lat: 20.522, lon: -103.311, dist: 250 },
+      { lat: 25.778, lon: -100.107, dist: 250 },
+      { lat: 21.037, lon: -86.877, dist: 250 },
+      { lat: 20.677, lon: -105.254, dist: 250 }
     ]
   },
   {
@@ -85,51 +98,77 @@ const REGIONS = [
     center: [-58.0, -18.0],
     zoom: 3.3,
     hubs: [
-      { lat: -23.435, lon: -46.473, dist: 250 },// Sao Paulo
-      { lat: -22.81, lon: -43.25, dist: 250 },   // Rio de Janeiro
-      { lat: -3.776, lon: -38.532, dist: 250 }, // Fortaleza
-      { lat: -34.822, lon: -58.536, dist: 250 },// Buenos Aires
-      { lat: -33.393, lon: -70.786, dist: 250 },// Santiago
-      { lat: -12.022, lon: -77.114, dist: 250 },// Lima
-      { lat: 4.702, lon: -74.147, dist: 250 }   // Bogota
+      { lat: -23.435, lon: -46.473, dist: 250 },
+      { lat: -22.81, lon: -43.25, dist: 250 },
+      { lat: -15.871, lon: -47.919, dist: 250 },
+      { lat: -3.776, lon: -38.532, dist: 250 },
+      { lat: -34.822, lon: -58.536, dist: 250 },
+      { lat: -33.393, lon: -70.786, dist: 250 },
+      { lat: -12.022, lon: -77.114, dist: 250 },
+      { lat: 4.702, lon: -74.147, dist: 250 }
     ]
   },
 
-  // Europe Sub-divisions
+  // Europe Sub-divisions (expanded)
   {
     id: 'west-europe',
     label: 'W. Europe',
-    center: [-1.5, 48.5],
-    zoom: 4.5,
+    center: [-1.5, 49.5],
+    zoom: 4.6,
     hubs: [
-      { lat: 51.5, lon: -0.12, dist: 250 },     // London
-      { lat: 53.421, lon: -6.27, dist: 250 },    // Dublin
-      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris
-      { lat: 40.493, lon: -3.566, dist: 250 }   // Madrid
+      { lat: 51.5, lon: -0.12, dist: 250 },
+      { lat: 53.421, lon: -6.27, dist: 250 },
+      { lat: 48.856, lon: 2.352, dist: 250 },
+      { lat: 45.726, lon: 5.091, dist: 250 }
     ]
   },
   {
     id: 'central-europe',
     label: 'Central Eur.',
-    center: [10.5, 49.0],
-    zoom: 4.6,
+    center: [9.5, 49.0],
+    zoom: 4.7,
     hubs: [
-      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt
-      { lat: 52.308, lon: 4.764, dist: 250 },    // Amsterdam
-      { lat: 47.458, lon: 8.548, dist: 250 },    // Zurich
-      { lat: 41.8, lon: 12.238, dist: 250 }      // Rome
+      { lat: 50.11, lon: 8.68, dist: 250 },
+      { lat: 52.308, lon: 4.764, dist: 250 },
+      { lat: 48.11, lon: 16.57, dist: 250 },
+      { lat: 47.458, lon: 8.548, dist: 250 }
     ]
   },
   {
     id: 'east-europe',
     label: 'E. Europe',
     center: [23.0, 50.0],
-    zoom: 4.2,
+    zoom: 4.3,
     hubs: [
-      { lat: 52.166, lon: 20.967, dist: 250 },  // Warsaw
-      { lat: 50.088, lon: 14.421, dist: 250 },  // Prague
-      { lat: 44.571, lon: 26.085, dist: 250 },  // Bucharest
-      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul
+      { lat: 52.166, lon: 20.967, dist: 250 },
+      { lat: 50.088, lon: 14.421, dist: 250 },
+      { lat: 47.437, lon: 19.261, dist: 250 },
+      { lat: 44.571, lon: 26.085, dist: 250 }
+    ]
+  },
+  {
+    id: 'nordics',
+    label: 'Nordics',
+    center: [15.0, 60.5],
+    zoom: 4.1,
+    hubs: [
+      { lat: 59.651, lon: 17.918, dist: 250 },
+      { lat: 60.317, lon: 24.963, dist: 250 },
+      { lat: 60.194, lon: 11.100, dist: 250 },
+      { lat: 55.618, lon: 12.656, dist: 250 }
+    ]
+  },
+  {
+    id: 'iberia-med',
+    label: 'Iberia & Med',
+    center: [6.0, 40.5],
+    zoom: 4.4,
+    hubs: [
+      { lat: 40.493, lon: -3.566, dist: 250 },
+      { lat: 41.297, lon: 2.078, dist: 250 },
+      { lat: 38.774, lon: -9.134, dist: 250 },
+      { lat: 41.8, lon: 12.238, dist: 250 },
+      { lat: 37.936, lon: 23.944, dist: 250 }
     ]
   },
 
@@ -140,10 +179,10 @@ const REGIONS = [
     center: [2.5, 9.0],
     zoom: 4.4,
     hubs: [
-      { lat: 9.007, lon: 7.263, dist: 250 },    // Abuja
-      { lat: 6.577, lon: 3.321, dist: 250 },    // Lagos
-      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra
-      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar
+      { lat: 9.007, lon: 7.263, dist: 250 },
+      { lat: 6.577, lon: 3.321, dist: 250 },
+      { lat: 5.605, lon: -0.167, dist: 250 },
+      { lat: 14.74, lon: -17.49, dist: 250 }
     ]
   },
   {
@@ -152,10 +191,10 @@ const REGIONS = [
     center: [36.0, 1.0],
     zoom: 4.3,
     hubs: [
-      { lat: -1.319, lon: 36.927, dist: 250 },  // Nairobi
-      { lat: 8.978, lon: 38.799, dist: 250 },   // Addis Ababa
-      { lat: -6.878, lon: 39.203, dist: 250 },  // Dar es Salaam
-      { lat: 0.542, lon: 32.444, dist: 250 }    // Entebbe
+      { lat: -1.319, lon: 36.927, dist: 250 },
+      { lat: 8.978, lon: 38.799, dist: 250 },
+      { lat: -6.878, lon: 39.203, dist: 250 },
+      { lat: 0.542, lon: 32.444, dist: 250 }
     ]
   },
   {
@@ -164,9 +203,9 @@ const REGIONS = [
     center: [25.0, -26.0],
     zoom: 4.3,
     hubs: [
-      { lat: -26.139, lon: 28.246, dist: 250 }, // Johannesburg
-      { lat: -33.971, lon: 18.602, dist: 250 }, // Cape Town
-      { lat: -29.614, lon: 31.119, dist: 250 }  // Durban
+      { lat: -26.139, lon: 28.246, dist: 250 },
+      { lat: -33.971, lon: 18.602, dist: 250 },
+      { lat: -29.614, lon: 31.119, dist: 250 }
     ]
   },
   {
@@ -175,24 +214,24 @@ const REGIONS = [
     center: [15.0, 29.0],
     zoom: 4.0,
     hubs: [
-      { lat: 30.121, lon: 31.405, dist: 250 },  // Cairo
-      { lat: 33.367, lon: -7.59, dist: 250 },    // Casablanca
-      { lat: 36.851, lon: 10.227, dist: 250 },  // Tunis
-      { lat: 36.691, lon: 3.215, dist: 250 }    // Algiers
+      { lat: 30.121, lon: 31.405, dist: 250 },
+      { lat: 33.367, lon: -7.59, dist: 250 },
+      { lat: 36.851, lon: 10.227, dist: 250 },
+      { lat: 36.691, lon: 3.215, dist: 250 }
     ]
   },
 
-  // Middle East & Asia Sub-divisions
+  // Middle East & Asia Patches (smaller non-mega-hub patches)
   {
     id: 'me',
     label: 'Middle East',
     center: [46.5, 25.5],
     zoom: 4.3,
     hubs: [
-      { lat: 25.253, lon: 55.365, dist: 250 },  // Dubai
-      { lat: 25.273, lon: 51.608, dist: 250 },  // Doha
-      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh
-      { lat: 21.679, lon: 39.156, dist: 250 }   // Jeddah
+      { lat: 26.271, lon: 50.634, dist: 200 },  // Bahrain patch
+      { lat: 23.593, lon: 58.284, dist: 200 },  // Muscat patch
+      { lat: 31.973, lon: 35.993, dist: 200 },  // Amman patch
+      { lat: 33.821, lon: 35.488, dist: 200 }   // Beirut patch
     ]
   },
   {
@@ -201,11 +240,26 @@ const REGIONS = [
     center: [78.5, 21.0],
     zoom: 4.1,
     hubs: [
-      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi
-      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai
-      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru
-      { lat: 22.655, lon: 88.447, dist: 250 },  // Kolkata
-      { lat: 24.906, lon: 67.161, dist: 250 }   // Karachi
+      { lat: 26.824, lon: 75.812, dist: 220 },  // Jaipur / NW patch
+      { lat: 23.077, lon: 72.635, dist: 220 },  // Ahmedabad patch
+      { lat: 17.24, lon: 78.429, dist: 220 },   // Hyderabad patch
+      { lat: 12.994, lon: 80.171, dist: 220 },  // Chennai patch
+      { lat: 6.927, lon: 79.861, dist: 220 },   // Colombo patch
+      { lat: 27.696, lon: 85.359, dist: 220 }   // Kathmandu patch
+    ]
+  },
+  {
+    id: 'asia-patches',
+    label: 'Asia Patches',
+    center: [104.0, 22.0],
+    zoom: 3.7,
+    hubs: [
+      { lat: 41.275, lon: 69.281, dist: 220 },  // Tashkent / Central Asia patch
+      { lat: 21.028, lon: 105.854, dist: 220 }, // Hanoi patch
+      { lat: 16.907, lon: 96.133, dist: 220 },  // Yangon patch
+      { lat: 34.693, lon: 135.502, dist: 220 }, // Kansai / W. Japan patch
+      { lat: 30.572, lon: 104.066, dist: 220 }, // Chengdu / SW China patch
+      { lat: 15.87, lon: 108.33, dist: 220 }     // Da Nang / Central Vietnam patch
     ]
   },
   {
@@ -214,11 +268,10 @@ const REGIONS = [
     center: [106.0, 6.0],
     zoom: 4.0,
     hubs: [
-      { lat: 1.359, lon: 103.989, dist: 250 },  // Singapore
-      { lat: 2.745, lon: 101.71, dist: 250 },   // Kuala Lumpur
-      { lat: 13.69, lon: 100.75, dist: 250 },    // Bangkok
-      { lat: -6.125, lon: 106.656, dist: 250 }, // Jakarta
-      { lat: 14.508, lon: 121.019, dist: 250 }  // Manila
+      { lat: 2.745, lon: 101.71, dist: 220 },
+      { lat: 13.69, lon: 100.75, dist: 220 },
+      { lat: -6.125, lon: 106.656, dist: 220 },
+      { lat: 14.508, lon: 121.019, dist: 220 }
     ]
   },
   {
@@ -227,11 +280,10 @@ const REGIONS = [
     center: [122.0, 29.0],
     zoom: 3.8,
     hubs: [
-      { lat: 35.676, lon: 139.65, dist: 250 },   // Tokyo
-      { lat: 37.46, lon: 126.441, dist: 250 },   // Seoul
-      { lat: 31.144, lon: 121.808, dist: 250 },  // Shanghai
-      { lat: 22.308, lon: 113.918, dist: 250 },  // Hong Kong
-      { lat: 25.077, lon: 121.233, dist: 250 }   // Taipei
+      { lat: 37.46, lon: 126.441, dist: 220 },
+      { lat: 31.144, lon: 121.808, dist: 220 },
+      { lat: 23.392, lon: 113.299, dist: 220 },
+      { lat: 25.077, lon: 121.233, dist: 220 }
     ]
   }
 ];
@@ -480,7 +532,6 @@ function createPlaneSilhouetteImageData(size = 64) {
   ctx.save();
   ctx.translate(size / 2, size / 2);
 
-  // Crisp FR24-style aircraft silhouette pointing straight up (0 deg = North)
   ctx.beginPath();
   ctx.moveTo(0, -24);
   ctx.lineTo(4.5, -10);
@@ -628,6 +679,16 @@ const map = new mapboxgl.Map({
   bearing: 0,
   antialias: true
 });
+
+// Compass control to reset weird map rotation/pitch back to North & flat/standard view
+map.addControl(
+  new mapboxgl.NavigationControl({
+    showCompass: true,
+    showZoom: false,
+    visualizePitch: true
+  }),
+  'top-right'
+);
 
 let lastMapErrorMsg = '';
 map.on('error', (e) => {
@@ -804,7 +865,7 @@ function ensureTopLeftRegionUi() {
   panel.style.top = '14px';
   panel.style.left = '14px';
   panel.style.zIndex = '30';
-  panel.style.maxWidth = '310px';
+  panel.style.maxWidth = '320px';
   panel.style.padding = '9px 10px';
   panel.style.borderRadius = '10px';
   panel.style.background = 'rgba(15, 23, 42, 0.86)';
@@ -827,7 +888,7 @@ function ensureTopLeftRegionUi() {
 
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Sub-Regions</span>
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Sub-Regions &amp; Patches</span>
       <button
         id="tl-region-clear"
         type="button"
@@ -900,26 +961,15 @@ function updateFlightHud(flight, currentPos) {
     detailsEl.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;font-size:12px;line-height:1.45;">
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Aircraft &amp; Identity</div>
-          <div><b>Callsign:</b> ${escapeHtml(flight.callsign)} &nbsp;|&nbsp; <b>ICAO Hex:</b> ${escapeHtml(flight.hex)} &nbsp;|&nbsp; <b>Type:</b> ${escapeHtml(flight.aircraftType)}</div>
-        </div>
-
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Altitude &amp; Telemetry</div>
-          <div><b>Real Alt:</b> ${flight.alt}m (${realAltFt} ft) &nbsp;|&nbsp; <b>3D Render Alt:</b> ${scaledAlt}m</div>
-          <div><b>Ground Speed:</b> ${flight.speedKnots} kt &nbsp;|&nbsp; <b>Heading:</b> ${flight.heading}° &nbsp;|&nbsp; <b>Squawk:</b> ${escapeHtml(flight.squawk)}</div>
-        </div>
-
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">Departure &amp; Arrival</div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">From (Dep) → To (Arr) &amp; ETA</div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <div>
-              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Departure</div>
+              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">From Airport</div>
               <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} • ${escapeHtml(routeInfo.departureLabel)}</div>
             </div>
             <div style="color:#38bdf8;font-weight:700;">→</div>
             <div style="text-align:right;">
-              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Arrival (ETA)</div>
+              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">To Airport (ETA)</div>
               <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} • ${escapeHtml(routeInfo.etaLabel)}</div>
             </div>
           </div>
@@ -929,7 +979,14 @@ function updateFlightHud(flight, currentPos) {
             </div>
             <span style="font-weight:700;color:#38bdf8;min-width:36px;text-align:right;">${routeInfo.progressPct}%</span>
           </div>
-          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">Remaining: ${escapeHtml(routeInfo.remainingLabel)} • Est. Range: ${escapeHtml(routeInfo.distanceLabel)}</div>
+          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">ETA in: ${escapeHtml(routeInfo.remainingLabel)} • Est. Dist: ${escapeHtml(routeInfo.distanceLabel)}</div>
+        </div>
+
+        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Aircraft &amp; Telemetry</div>
+          <div><b>ICAO:</b> ${escapeHtml(flight.hex)} &nbsp;|&nbsp; <b>Type:</b> ${escapeHtml(flight.aircraftType)} &nbsp;|&nbsp; <b>Squawk:</b> ${escapeHtml(flight.squawk)}</div>
+          <div><b>Alt:</b> ${flight.alt}m (${realAltFt} ft) • <b>3D Alt:</b> ${scaledAlt}m</div>
+          <div><b>Speed:</b> ${flight.speedKnots} kt &nbsp;|&nbsp; <b>Heading:</b> ${flight.heading}°</div>
         </div>
       </div>
     `;
@@ -964,11 +1021,11 @@ async function hydrateRouteForSelectedFlight(flight) {
       updateFlightHud(selectedFlight, computeFlightPosition(selectedFlight));
     }
   } catch {
-    // Keep estimated departure/arrival times if route endpoint doesn't return a pair
+    // Keep estimated departure/arrival labels if route lookup doesn't return a pair
   }
 }
 
-function flyCameraTo3DPlane(flight, durationMs = 1000) {
+function flyCameraToTailCam(flight, durationMs = 950) {
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
 
   try {
@@ -979,15 +1036,13 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
       startCam.position ||
       mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter().toArray(), 40000);
 
-    const headingRad = THREE.MathUtils.degToRad(flight.heading);
-    const sideRad = headingRad + Math.PI / 4;
-    const distDeg = 0.0055;
+    // Position camera behind the tail (opposite of flight.heading) and slightly above
+    const backBearingDeg = (flight.heading + 180) % 360;
+    const tailDistMeters = 620;
+    const tailPoint = destinationPoint(livePos.lat, livePos.lng, backBearingDeg, tailDistMeters);
+    const camAlt = scaledAlt + 120;
 
-    const camLng = livePos.lng - Math.sin(sideRad) * distDeg;
-    const camLat = livePos.lat - Math.cos(sideRad) * distDeg;
-    const camAlt = scaledAlt + 75;
-
-    const endPos = mapboxgl.MercatorCoordinate.fromLngLat([camLng, camLat], camAlt);
+    const endPos = mapboxgl.MercatorCoordinate.fromLngLat([tailPoint.lng, tailPoint.lat], camAlt);
     const startTime = performance.now();
 
     function step(now) {
@@ -1014,7 +1069,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
     map.easeTo({
       center: [livePos.lng, livePos.lat],
       zoom: 13.5,
-      pitch: 55,
+      pitch: 65,
       bearing: flight.heading,
       duration: durationMs
     });
@@ -1034,7 +1089,7 @@ function selectFlight(flight) {
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, livePos);
   hydrateRouteForSelectedFlight(selectedFlight);
-  flyCameraTo3DPlane(selectedFlight);
+  flyCameraToTailCam(selectedFlight);
   map.triggerRepaint();
 }
 
@@ -1050,7 +1105,7 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to spawn its 3D A320 model.';
+  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to spawn its 3D model.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
   map.triggerRepaint();
