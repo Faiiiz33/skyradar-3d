@@ -14,6 +14,10 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
+// A350-style tail camera chase offsets
+const TAIL_CAM_DISTANCE_M = 650;
+const TAIL_CAM_ALT_OFFSET_M = 125;
+
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
 const MAX_LIVE_FLIGHTS = 1200;
@@ -154,7 +158,7 @@ const REGIONS = [
     hubs: [
       { lat: 59.651, lon: 17.918, dist: 250 },
       { lat: 60.317, lon: 24.963, dist: 250 },
-      { lat: 60.194, lon: 11.100, dist: 250 },
+      { lat: 60.194, lon: 11.1, dist: 250 },
       { lat: 55.618, lon: 12.656, dist: 250 }
     ]
   },
@@ -228,10 +232,10 @@ const REGIONS = [
     center: [46.5, 25.5],
     zoom: 4.3,
     hubs: [
-      { lat: 26.271, lon: 50.634, dist: 200 },  // Bahrain patch
-      { lat: 23.593, lon: 58.284, dist: 200 },  // Muscat patch
-      { lat: 31.973, lon: 35.993, dist: 200 },  // Amman patch
-      { lat: 33.821, lon: 35.488, dist: 200 }   // Beirut patch
+      { lat: 26.271, lon: 50.634, dist: 200 },
+      { lat: 23.593, lon: 58.284, dist: 200 },
+      { lat: 31.973, lon: 35.993, dist: 200 },
+      { lat: 33.821, lon: 35.488, dist: 200 }
     ]
   },
   {
@@ -240,12 +244,12 @@ const REGIONS = [
     center: [78.5, 21.0],
     zoom: 4.1,
     hubs: [
-      { lat: 26.824, lon: 75.812, dist: 220 },  // Jaipur / NW patch
-      { lat: 23.077, lon: 72.635, dist: 220 },  // Ahmedabad patch
-      { lat: 17.24, lon: 78.429, dist: 220 },   // Hyderabad patch
-      { lat: 12.994, lon: 80.171, dist: 220 },  // Chennai patch
-      { lat: 6.927, lon: 79.861, dist: 220 },   // Colombo patch
-      { lat: 27.696, lon: 85.359, dist: 220 }   // Kathmandu patch
+      { lat: 26.824, lon: 75.812, dist: 220 },
+      { lat: 23.077, lon: 72.635, dist: 220 },
+      { lat: 17.24, lon: 78.429, dist: 220 },
+      { lat: 12.994, lon: 80.171, dist: 220 },
+      { lat: 6.927, lon: 79.861, dist: 220 },
+      { lat: 27.696, lon: 85.359, dist: 220 }
     ]
   },
   {
@@ -254,12 +258,12 @@ const REGIONS = [
     center: [104.0, 22.0],
     zoom: 3.7,
     hubs: [
-      { lat: 41.275, lon: 69.281, dist: 220 },  // Tashkent / Central Asia patch
-      { lat: 21.028, lon: 105.854, dist: 220 }, // Hanoi patch
-      { lat: 16.907, lon: 96.133, dist: 220 },  // Yangon patch
-      { lat: 34.693, lon: 135.502, dist: 220 }, // Kansai / W. Japan patch
-      { lat: 30.572, lon: 104.066, dist: 220 }, // Chengdu / SW China patch
-      { lat: 15.87, lon: 108.33, dist: 220 }     // Da Nang / Central Vietnam patch
+      { lat: 41.275, lon: 69.281, dist: 220 },
+      { lat: 21.028, lon: 105.854, dist: 220 },
+      { lat: 16.907, lon: 96.133, dist: 220 },
+      { lat: 34.693, lon: 135.502, dist: 220 },
+      { lat: 30.572, lon: 104.066, dist: 220 },
+      { lat: 15.87, lon: 108.33, dist: 220 }
     ]
   },
   {
@@ -368,7 +372,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const callsign = String(rawCallsign).trim() || 'FLT';
   const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim();
   const reg = raw.r ? String(raw.r).trim() : '';
-  const typeCode = raw.t ? String(raw.t).trim() : 'A320';
+  const typeCode = raw.t ? String(raw.t).trim() : 'A350';
 
   let hash = 0;
   for (let i = 0; i < hex.length; i++) {
@@ -497,6 +501,7 @@ let flights = [];
 const activeRegionIds = new Set();
 let customPoints = [];
 let selectedFlight = null;
+let tailCamFollow = true;
 let cameraAnimFrame = null;
 let loadedGlbTemplate = null;
 let renderErrorLogged = false;
@@ -680,7 +685,7 @@ const map = new mapboxgl.Map({
   antialias: true
 });
 
-// Compass control to reset weird map rotation/pitch back to North & flat/standard view
+// Compass control to reset weird map rotation/pitch back to North & standard view
 map.addControl(
   new mapboxgl.NavigationControl({
     showCompass: true,
@@ -689,6 +694,14 @@ map.addControl(
   }),
   'top-right'
 );
+
+// Release tail-cam lock when user manually drags/zooms so camera doesn't fight user input
+map.on('dragstart', () => {
+  if (selectedFlight && tailCamFollow) {
+    tailCamFollow = false;
+    updateFlightHud(selectedFlight, computeFlightPosition(selectedFlight));
+  }
+});
 
 let lastMapErrorMsg = '';
 map.on('error', (e) => {
@@ -961,7 +974,14 @@ function updateFlightHud(flight, currentPos) {
     detailsEl.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;font-size:12px;line-height:1.45;">
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">From (Dep) → To (Arr) &amp; ETA</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+            <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;">From (Dep) → To (Arr) &amp; ETA</span>
+            <button
+              id="toggle-tailcam-btn"
+              type="button"
+              style="padding:2px 7px;border-radius:5px;border:1px solid ${tailCamFollow ? '#38bdf8' : 'rgba(148,163,184,0.35)'};background:${tailCamFollow ? '#0284c7' : 'rgba(30,41,59,0.9)'};color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;"
+            >A350 Tail Cam: ${tailCamFollow ? 'ON' : 'OFF'}</button>
+          </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <div>
               <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">From Airport</div>
@@ -990,6 +1010,15 @@ function updateFlightHud(flight, currentPos) {
         </div>
       </div>
     `;
+
+    document.getElementById('toggle-tailcam-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      tailCamFollow = !tailCamFollow;
+      if (tailCamFollow && selectedFlight) {
+        updateTailCamChase(selectedFlight, true);
+      }
+      updateFlightHud(selectedFlight, currentPos);
+    });
   }
 
   if (atcBtn) {
@@ -1025,45 +1054,35 @@ async function hydrateRouteForSelectedFlight(flight) {
   }
 }
 
-function flyCameraToTailCam(flight, durationMs = 950) {
-  if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
+function updateTailCamChase(flight, smoothLerp = true) {
+  if (!flight || !tailCamFollow) return;
 
   try {
     const livePos = computeFlightPosition(flight);
     const scaledAlt = getScaledModelAltitudeMeters(flight);
-    const startCam = map.getFreeCameraOptions();
-    const startPos =
-      startCam.position ||
-      mapboxgl.MercatorCoordinate.fromLngLat(map.getCenter().toArray(), 40000);
 
-    // Position camera behind the tail (opposite of flight.heading) and slightly above
+    // A350 tail cam sits behind the tail looking forward along flight.heading
     const backBearingDeg = (flight.heading + 180) % 360;
-    const tailDistMeters = 620;
-    const tailPoint = destinationPoint(livePos.lat, livePos.lng, backBearingDeg, tailDistMeters);
-    const camAlt = scaledAlt + 120;
+    const tailPt = destinationPoint(livePos.lat, livePos.lng, backBearingDeg, TAIL_CAM_DISTANCE_M);
+    const targetCamPos = mapboxgl.MercatorCoordinate.fromLngLat(
+      [tailPt.lng, tailPt.lat],
+      scaledAlt + TAIL_CAM_ALT_OFFSET_M
+    );
 
-    const endPos = mapboxgl.MercatorCoordinate.fromLngLat([tailPoint.lng, tailPoint.lat], camAlt);
-    const startTime = performance.now();
-
-    function step(now) {
-      const t = Math.min((now - startTime) / durationMs, 1);
-      const ease = 1 - Math.pow(1 - t, 3);
-
-      const cam = map.getFreeCameraOptions();
+    const cam = map.getFreeCameraOptions();
+    if (smoothLerp && cam.position) {
+      const alpha = 0.14;
       cam.position = new mapboxgl.MercatorCoordinate(
-        startPos.x + (endPos.x - startPos.x) * ease,
-        startPos.y + (endPos.y - startPos.y) * ease,
-        startPos.z + (endPos.z - startPos.z) * ease
+        cam.position.x + (targetCamPos.x - cam.position.x) * alpha,
+        cam.position.y + (targetCamPos.y - cam.position.y) * alpha,
+        cam.position.z + (targetCamPos.z - cam.position.z) * alpha
       );
-      cam.lookAtPoint([livePos.lng, livePos.lat, scaledAlt]);
-      map.setFreeCameraOptions(cam);
-
-      if (t < 1) {
-        cameraAnimFrame = requestAnimationFrame(step);
-      }
+    } else {
+      cam.position = targetCamPos;
     }
 
-    cameraAnimFrame = requestAnimationFrame(step);
+    cam.lookAtPoint([livePos.lng, livePos.lat, scaledAlt]);
+    map.setFreeCameraOptions(cam);
   } catch {
     const livePos = computeFlightPosition(flight);
     map.easeTo({
@@ -1071,30 +1090,33 @@ function flyCameraToTailCam(flight, durationMs = 950) {
       zoom: 13.5,
       pitch: 65,
       bearing: flight.heading,
-      duration: durationMs
+      duration: 250
     });
   }
 }
 
 function selectFlight(flight) {
   hoverTooltip.style.display = 'none';
+  if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
   const livePos = computeFlightPosition(flight);
   selectedFlight = {
     ...flight,
     lng: livePos.lng,
     lat: livePos.lat
   };
+  tailCamFollow = true;
 
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, livePos);
   hydrateRouteForSelectedFlight(selectedFlight);
-  flyCameraToTailCam(selectedFlight);
+  updateTailCamChase(selectedFlight, false);
   map.triggerRepaint();
 }
 
 function clearSelectedFlight() {
   selectedFlight = null;
+  tailCamFollow = true;
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
@@ -1144,6 +1166,10 @@ function stepLiveMotion(nowMs) {
       lng: pos.lng,
       lat: pos.lat
     };
+
+    if (tailCamFollow) {
+      updateTailCamChase(selectedFlight, true);
+    }
 
     syncFlightPathsLayer();
     map.triggerRepaint();
