@@ -14,23 +14,71 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// How often to poll live ADS-B data (in milliseconds)
-const LIVE_POLL_INTERVAL_MS = 20000;
-const MAX_LIVE_MARKERS = 150;
+// Live polling & performance settings
+const LIVE_POLL_INTERVAL_MS = 15000;
+const MAX_LIVE_MARKERS = 60;
 const FEET_TO_METERS = 0.3048;
+const KNOTS_TO_MPS = 0.514444;
+const EARTH_RADIUS_M = 6371000;
 
-function formatAirportLabel(code) {
-  return code ? String(code).trim() : 'Unknown';
+// Scaled altitude range (in meters above ground) so high-altitude jets render cleanly on Mapbox
+const MIN_SCALED_ALT_M = 80;
+const MAX_SCALED_ALT_M = 1400;
+const REFERENCE_MAX_REAL_ALT_M = 12500;
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * EARTH_RADIUS_M * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function normalizeFlight(raw) {
-  const fromCode = raw.fromCode || raw.estDepartureAirport || null;
-  const toCode = raw.toCode || raw.estArrivalAirport || raw.airport || null;
+function destinationPoint(lat, lon, bearingDeg, distanceMeters) {
+  const brng = (bearingDeg * Math.PI) / 180;
+  const lat1 = (lat * Math.PI) / 180;
+  const lon1 = (lon * Math.PI) / 180;
+  const angDist = distanceMeters / EARTH_RADIUS_M;
 
+  const lat2 = Math.asin(
+    Math.sin(lat1) * Math.cos(angDist) +
+      Math.cos(lat1) * Math.sin(angDist) * Math.cos(brng)
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(brng) * Math.sin(angDist) * Math.cos(lat1),
+      Math.cos(angDist) - Math.sin(lat1) * Math.sin(lat2)
+    );
+
+  return {
+    lat: (lat2 * 180) / Math.PI,
+    lng: (((lon2 * 180) / Math.PI + 540) % 360) - 180
+  };
+}
+
+function formatDuration(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return 'N/A';
+  const totalMins = Math.round(seconds / 60);
+  if (totalMins < 1) return '<1m';
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
+function formatClockEta(secondsFromNow) {
+  if (!Number.isFinite(secondsFromNow) || secondsFromNow <= 0) return 'N/A';
+  const etaDate = new Date(Date.now() + secondsFromNow * 1000);
+  return etaDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   const lng = Number(raw.lng ?? raw.longitude ?? raw.lon);
   const lat = Number(raw.lat ?? raw.latitude);
 
-  let altMeters = 2000;
+  let altMeters = 3000;
   if (raw.alt != null && Number.isFinite(Number(raw.alt))) {
     altMeters = Math.round(Number(raw.alt));
   } else if (raw.baro_altitude != null && Number.isFinite(Number(raw.baro_altitude))) {
@@ -39,23 +87,92 @@ function normalizeFlight(raw) {
     altMeters = Math.round(Number(raw.alt_baro) * FEET_TO_METERS);
   }
 
-  const heading = Number(raw.heading ?? raw.true_track ?? raw.track ?? 0);
+  const speedKnots =
+    raw.gs != null && Number.isFinite(Number(raw.gs))
+      ? Math.max(0, Number(raw.gs))
+      : raw.speedKnots != null && Number.isFinite(Number(raw.speedKnots))
+        ? Math.max(0, Number(raw.speedKnots))
+        : 420;
+
+  const heading = Number(raw.heading ?? raw.true_track ?? raw.track ?? raw.nav_heading ?? 0);
   const rawCallsign = raw.callsign ?? raw.flight ?? raw.hex ?? raw.icao24 ?? 'FLT';
+  const callsign = String(rawCallsign).trim() || 'FLT';
+  const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim();
+  const reg = raw.r ? String(raw.r).trim() : '';
 
   return {
-    id: String(raw.id || raw.hex || raw.icao24 || `${rawCallsign}_${lng}_${lat}`),
-    callsign: String(rawCallsign).trim() || 'FLT',
-    airline: raw.airline || (raw.r ? `Reg ${String(raw.r).trim()}` : 'Live ADS-B Traffic'),
-    from: formatAirportLabel(fromCode),
-    fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
-    to: formatAirportLabel(toCode),
-    toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null,
+    id: hex,
+    hex,
+    callsign,
+    reg: reg || 'ADS-B',
+    aircraftType: 'A320',
+    airline: reg ? `Reg ${reg} • A320` : 'Live ADS-B • A320',
     lng,
     lat,
-    alt: Number.isFinite(altMeters) ? altMeters : 2000,
-    lowAlt: Number(raw.lowAlt ?? 120),
-    heading: Number.isFinite(heading) ? Math.round(heading) : 0,
-    airport: toCode || fromCode || 'N/A'
+    baseLng: lng,
+    baseLat: lat,
+    lastUpdateMs: fetchedAtMs,
+    alt: Number.isFinite(altMeters) ? Math.max(0, altMeters) : 3000,
+    speedKnots: Math.round(speedKnots),
+    speedMps: speedKnots * KNOTS_TO_MPS,
+    heading: Number.isFinite(heading) ? ((Math.round(heading) % 360) + 360) % 360 : 0,
+    verticalRateFpm: Number.isFinite(Number(raw.baro_rate)) ? Math.round(Number(raw.baro_rate)) : 0,
+    squawk: raw.squawk ? String(raw.squawk).trim() : 'N/A',
+    fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
+    toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null
+  };
+}
+
+function getLiveFlightPosition(flight, nowMs = performance.now()) {
+  const wallNow = Date.now();
+  const elapsedSec = Math.max(0, Math.min(120, (wallNow - (flight.lastUpdateMs || wallNow)) / 1000));
+  const speed = Number.isFinite(flight.speedMps) ? flight.speedMps : 210;
+  const distMoved = speed * elapsedSec;
+
+  if (distMoved <= 0.1 || !Number.isFinite(flight.heading)) {
+    return {
+      lng: flight.lng,
+      lat: flight.lat
+    };
+  }
+
+  const moved = destinationPoint(flight.baseLat ?? flight.lat, flight.baseLng ?? flight.lng, flight.heading, distMoved);
+  return {
+    lng: moved.lng,
+    lat: moved.lat
+  };
+}
+
+function getScaledModelAltitudeMeters(flight) {
+  const realAlt = Math.max(0, Number(flight?.alt ?? 0));
+  const ratio = Math.min(1, realAlt / REFERENCE_MAX_REAL_ALT_M);
+  return Math.round(MIN_SCALED_ALT_M + ratio * (MAX_SCALED_ALT_M - MIN_SCALED_ALT_M));
+}
+
+function getFlightEtaInfo(flight, currentPos) {
+  // If an explicit destination coordinate is provided, compute actual distance & ETA
+  if (Array.isArray(flight.toCoords) && flight.toCoords.length === 2) {
+    const [destLng, destLat] = flight.toCoords;
+    const distMeters = haversineMeters(currentPos.lat, currentPos.lng, destLat, destLng);
+    const speed = Math.max(20, flight.speedMps || 210);
+    const etaSec = distMeters / speed;
+    return {
+      label: `ETA ${formatClockEta(etaSec)} (${formatDuration(etaSec)} • ${(distMeters / 1000).toFixed(0)} km)`,
+      targetLng: destLng,
+      targetLat: destLat
+    };
+  }
+
+  // Otherwise project a 15-minute vector line along current heading & ground speed
+  const speed = Math.max(30, flight.speedMps || 210);
+  const horizonSec = 900; // 15 min forward vector
+  const projDistM = speed * horizonSec;
+  const projected = destinationPoint(currentPos.lat, currentPos.lng, flight.heading, projDistM);
+
+  return {
+    label: `15m Vector ETA ${formatClockEta(horizonSec)} (+${(projDistM / 1000).toFixed(0)} km @ ${flight.speedKnots} kt)`,
+    targetLng: projected.lng,
+    targetLat: projected.lat
   };
 }
 
@@ -66,13 +183,12 @@ let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
+let moveFetchDebounce = null;
+let isFetchingFlights = false;
+let lastHudTickMs = 0;
 
 const markerElementsById = new Map();
 const markersById = new Map();
-
-function getPlaneRenderAlt(flight) {
-  return flight.lowAlt ?? 120;
-}
 
 function updateMarkerVisibility(activeId) {
   markerElementsById.forEach((el, id) => {
@@ -82,27 +198,54 @@ function updateMarkerVisibility(activeId) {
 }
 
 function buildRouteFeature(flight) {
-  if (!flight || (!flight.fromCoords && !flight.toCoords)) return null;
+  if (!flight) return null;
 
-  const current = [flight.lng, flight.lat];
-  const start = flight.fromCoords || current;
-  const end = flight.toCoords || current;
+  const currentPos = getLiveFlightPosition(flight);
+  const etaInfo = getFlightEtaInfo(flight, currentPos);
 
-  const steps = 24;
+  const start =
+    Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2
+      ? flight.fromCoords
+      : [currentPos.lng, currentPos.lat];
+  const current = [currentPos.lng, currentPos.lat];
+  const end = [etaInfo.targetLng, etaInfo.targetLat];
+
   const coords = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const midLng = (start[0] + end[0]) / 2;
-    const midLat = (start[1] + end[1]) / 2;
-    const arcLift = Math.sin(t * Math.PI) * 1.4;
+  const hasOrigin =
+    Array.isArray(flight.fromCoords) &&
+    flight.fromCoords.length === 2 &&
+    haversineMeters(start[1], start[0], current[1], current[0]) > 500;
 
-    const inv = 1 - t;
-    const lng = inv * inv * start[0] + 2 * inv * t * midLng + t * t * end[0];
-    const lat = inv * inv * start[1] + 2 * inv * t * midLat + t * t * end[1] + arcLift;
-    coords.push([lng, lat]);
+  if (hasOrigin) {
+    const steps = 16;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const midLng = (start[0] + current[0]) / 2;
+      const midLat = (start[1] + current[1]) / 2;
+      const arcLift = Math.sin(t * Math.PI) * 0.6;
+      const inv = 1 - t;
+      coords.push([
+        inv * inv * start[0] + 2 * inv * t * midLng + t * t * current[0],
+        inv * inv * start[1] + 2 * inv * t * midLat + t * t * current[1] + arcLift
+      ]);
+    }
+  } else {
+    coords.push(current);
   }
 
-  coords.splice(Math.floor(steps / 2), 0, current);
+  // Forward trajectory / route line
+  const fwdSteps = 16;
+  for (let i = 1; i <= fwdSteps; i++) {
+    const t = i / fwdSteps;
+    const midLng = (current[0] + end[0]) / 2;
+    const midLat = (current[1] + end[1]) / 2;
+    const arcLift = Math.sin(t * Math.PI) * 0.4;
+    const inv = 1 - t;
+    coords.push([
+      inv * inv * current[0] + 2 * inv * t * midLng + t * t * end[0],
+      inv * inv * current[1] + 2 * inv * t * midLat + t * t * end[1] + arcLift
+    ]);
+  }
 
   return {
     type: 'Feature',
@@ -155,22 +298,22 @@ function createFallbackPlaneMesh() {
   const group = new THREE.Group();
 
   const body = new THREE.Mesh(
-    new THREE.ConeGeometry(8, 42, 12),
+    new THREE.ConeGeometry(7.5, 44, 14),
     new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
   );
   body.rotation.x = Math.PI / 2;
 
   const wings = new THREE.Mesh(
-    new THREE.BoxGeometry(52, 1.5, 10),
+    new THREE.BoxGeometry(50, 1.4, 11),
     new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 })
   );
   wings.position.z = 2;
 
   const tail = new THREE.Mesh(
-    new THREE.BoxGeometry(2, 12, 7),
+    new THREE.BoxGeometry(2, 12, 7.5),
     new THREE.MeshStandardMaterial({ color: 0x0284c7 })
   );
-  tail.position.set(0, 5, -16);
+  tail.position.set(0, 5, -17);
 
   group.add(body, wings, tail);
   return group;
@@ -244,10 +387,11 @@ const plane3DLayer = {
     if (!selectedFlight || !this.planeMesh || !this.renderer) return;
 
     try {
-      const planeAlt = getPlaneRenderAlt(selectedFlight);
+      const livePos = getLiveFlightPosition(selectedFlight);
+      const scaledAlt = getScaledModelAltitudeMeters(selectedFlight);
       const mercator = mapboxgl.MercatorCoordinate.fromLngLat(
-        [selectedFlight.lng, selectedFlight.lat],
-        planeAlt
+        [livePos.lng, livePos.lat],
+        scaledAlt
       );
       const scale = mercator.meterInMercatorCoordinateUnits() * 14;
 
@@ -277,11 +421,38 @@ const plane3DLayer = {
   }
 };
 
+function updateFlightHud(flight, currentPos) {
+  const scaledAlt = getScaledModelAltitudeMeters(flight);
+  const realAltFt = Math.round(flight.alt / FEET_TO_METERS);
+  const etaInfo = getFlightEtaInfo(flight, currentPos);
+
+  const callsignEl = document.getElementById('flight-callsign');
+  const detailsEl = document.getElementById('flight-details');
+  const atcBtn = document.getElementById('liveatc-btn');
+  const clearBtn = document.getElementById('clear-3d-btn');
+
+  if (callsignEl) {
+    callsignEl.textContent = `${flight.callsign} • ${flight.airline}`;
+  }
+  if (detailsEl) {
+    detailsEl.textContent =
+      `Alt: ${flight.alt}m (${realAltFt} ft) • 3D Height: ${scaledAlt}m | GS: ${flight.speedKnots} kt | HDG: ${flight.heading}° | ${etaInfo.label} | Hex: ${flight.hex}`;
+  }
+  if (atcBtn) {
+    atcBtn.href = `https://www.liveatc.net/search/?icao=${flight.hex}`;
+    atcBtn.classList.remove('hidden');
+  }
+  if (clearBtn) {
+    clearBtn.classList.remove('hidden');
+  }
+}
+
 function flyCameraTo3DPlane(flight, durationMs = 1000) {
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
 
   try {
-    const planeAlt = getPlaneRenderAlt(flight);
+    const livePos = getLiveFlightPosition(flight);
+    const scaledAlt = getScaledModelAltitudeMeters(flight);
     const startCam = map.getFreeCameraOptions();
     const startPos =
       startCam.position ||
@@ -289,11 +460,11 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 
     const headingRad = THREE.MathUtils.degToRad(flight.heading);
     const sideRad = headingRad + Math.PI / 4;
-    const distDeg = 0.0045;
+    const distDeg = 0.0055;
 
-    const camLng = flight.lng - Math.sin(sideRad) * distDeg;
-    const camLat = flight.lat - Math.cos(sideRad) * distDeg;
-    const camAlt = planeAlt + 65;
+    const camLng = livePos.lng - Math.sin(sideRad) * distDeg;
+    const camLat = livePos.lat - Math.cos(sideRad) * distDeg;
+    const camAlt = scaledAlt + 75;
 
     const endPos = mapboxgl.MercatorCoordinate.fromLngLat([camLng, camLat], camAlt);
     const startTime = performance.now();
@@ -308,7 +479,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
         startPos.y + (endPos.y - startPos.y) * ease,
         startPos.z + (endPos.z - startPos.z) * ease
       );
-      cam.lookAtPoint([flight.lng, flight.lat, planeAlt]);
+      cam.lookAtPoint([livePos.lng, livePos.lat, scaledAlt]);
       map.setFreeCameraOptions(cam);
 
       if (t < 1) {
@@ -318,9 +489,10 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 
     cameraAnimFrame = requestAnimationFrame(step);
   } catch {
+    const livePos = getLiveFlightPosition(flight);
     map.easeTo({
-      center: [flight.lng, flight.lat],
-      zoom: 14,
+      center: [livePos.lng, livePos.lat],
+      zoom: 13.5,
       pitch: 55,
       bearing: flight.heading,
       duration: durationMs
@@ -329,28 +501,16 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 }
 
 function selectFlight(flight) {
-  selectedFlight = flight;
-  updateMarkerVisibility(flight.id);
+  const livePos = getLiveFlightPosition(flight);
+  selectedFlight = {
+    ...flight,
+    lng: livePos.lng,
+    lat: livePos.lat
+  };
+  updateMarkerVisibility(selectedFlight.id);
   syncFlightPathsLayer();
-
-  const planeAlt = getPlaneRenderAlt(flight);
-  const callsignEl = document.getElementById('flight-callsign');
-  const detailsEl = document.getElementById('flight-details');
-  const atcBtn = document.getElementById('liveatc-btn');
-  const clearBtn = document.getElementById('clear-3d-btn');
-
-  if (callsignEl) callsignEl.textContent = `${flight.callsign} • ${flight.airline}`;
-  if (detailsEl) {
-    detailsEl.textContent =
-      `Route: ${flight.from} -> ${flight.to} | Low Pass: ${planeAlt}m (Flight Alt: ${flight.alt}m) | Heading: ${flight.heading}°`;
-  }
-  if (atcBtn) {
-    atcBtn.href = `https://www.liveatc.net/search/?icao=${flight.airport}`;
-    atcBtn.classList.remove('hidden');
-  }
-  if (clearBtn) clearBtn.classList.remove('hidden');
-
-  flyCameraTo3DPlane(flight);
+  updateFlightHud(selectedFlight, livePos);
+  flyCameraTo3DPlane(selectedFlight);
   map.triggerRepaint();
 }
 
@@ -366,7 +526,7 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click a plane marker on the map to spawn its 3D model.';
+  if (detailsEl) detailsEl.textContent = 'Click a plane marker on the map to spawn its 3D A320 model.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
   map.triggerRepaint();
@@ -396,6 +556,7 @@ function syncFlightMarkers(flightList) {
   flightList.forEach((flight) => {
     let wrapper = markerElementsById.get(flight.id);
     let marker = markersById.get(flight.id);
+    const livePos = getLiveFlightPosition(flight);
 
     if (!wrapper || !marker) {
       wrapper = document.createElement('div');
@@ -422,13 +583,13 @@ function syncFlightMarkers(flightList) {
       });
 
       marker = new mapboxgl.Marker({ element: wrapper, anchor: 'center' })
-        .setLngLat([flight.lng, flight.lat])
+        .setLngLat([livePos.lng, livePos.lat])
         .addTo(map);
 
       markerElementsById.set(flight.id, wrapper);
       markersById.set(flight.id, marker);
     } else {
-      marker.setLngLat([flight.lng, flight.lat]);
+      marker.setLngLat([livePos.lng, livePos.lat]);
     }
 
     const iconEl = wrapper.querySelector('.plane-marker');
@@ -439,45 +600,90 @@ function syncFlightMarkers(flightList) {
     const isSelected = selectedFlight?.id === flight.id;
     wrapper.style.opacity = isSelected ? '0' : '1';
     wrapper.style.pointerEvents = isSelected ? 'none' : 'auto';
-
-    if (isSelected) {
-      selectedFlight = flight;
-    }
   });
 }
 
-function setFlightsData(incomingFlights) {
+function stepLiveMotion(nowMs) {
+  if (!styleReady) {
+    requestAnimationFrame(stepLiveMotion);
+    return;
+  }
+
+  flights.forEach((flight) => {
+    const pos = getLiveFlightPosition(flight, nowMs);
+    flight.lng = pos.lng;
+    flight.lat = pos.lat;
+
+    const marker = markersById.get(flight.id);
+    if (marker) {
+      marker.setLngLat([pos.lng, pos.lat]);
+    }
+  });
+
+  if (selectedFlight) {
+    const updated = flights.find((f) => f.id === selectedFlight.id) || selectedFlight;
+    const pos = getLiveFlightPosition(updated, nowMs);
+    selectedFlight = {
+      ...updated,
+      lng: pos.lng,
+      lat: pos.lat
+    };
+
+    syncFlightPathsLayer();
+    map.triggerRepaint();
+
+    if (nowMs - lastHudTickMs > 1000) {
+      lastHudTickMs = nowMs;
+      updateFlightHud(selectedFlight, pos);
+    }
+  }
+
+  requestAnimationFrame(stepLiveMotion);
+}
+
+function setFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
 
   const normalized = incomingFlights
-    .map(normalizeFlight)
+    .map((raw) => normalizeFlight(raw, fetchedAtMs))
     .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
 
   if (normalized.length === 0) return;
 
   flights = normalized;
   syncFlightMarkers(flights);
-  syncFlightPathsLayer();
 
   if (selectedFlight) {
     const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
     if (updatedSelected) {
-      selectedFlight = updatedSelected;
-      map.triggerRepaint();
+      const pos = getLiveFlightPosition(updatedSelected);
+      selectedFlight = {
+        ...updatedSelected,
+        lng: pos.lng,
+        lat: pos.lat
+      };
+      updateFlightHud(selectedFlight, pos);
     }
+    syncFlightPathsLayer();
+    map.triggerRepaint();
   }
 }
 
 async function fetchLiveFlights() {
+  if (isFetchingFlights || !styleReady) return;
+  isFetchingFlights = true;
+
   try {
     const center = map.getCenter();
     const params = new URLSearchParams({
-      lat: center.lat.toFixed(3),
-      lon: center.lng.toFixed(3),
-      dist: '250'
+      lat: center.lat.toFixed(2),
+      lon: center.lng.toFixed(2),
+      dist: '200'
     });
 
-    const res = await fetch(`/api/flights?${params.toString()}`);
+    const res = await fetch(`/api/flights?${params.toString()}`, {
+      signal: AbortSignal.timeout(9000)
+    });
     if (!res.ok) {
       throw new Error(`Flights API HTTP ${res.status}`);
     }
@@ -490,12 +696,20 @@ async function fetchLiveFlights() {
       .slice(0, MAX_LIVE_MARKERS);
 
     if (liveItems.length > 0) {
-      setFlightsData(liveItems);
+      setFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
     }
   } catch (err) {
-    console.warn('Live ADS-B feed unavailable:', err.message);
+    console.warn('Live ADS-B feed slow/unavailable:', err.message);
+  } finally {
+    isFetchingFlights = false;
   }
 }
+
+map.on('moveend', () => {
+  if (!styleReady || selectedFlight) return;
+  clearTimeout(moveFetchDebounce);
+  moveFetchDebounce = setTimeout(fetchLiveFlights, 600);
+});
 
 map.on('style.load', () => {
   styleReady = true;
@@ -536,3 +750,5 @@ map.on('style.load', () => {
     livePollTimer = setInterval(fetchLiveFlights, LIVE_POLL_INTERVAL_MS);
   }
 });
+
+requestAnimationFrame(stepLiveMotion);
