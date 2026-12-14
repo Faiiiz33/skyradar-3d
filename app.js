@@ -327,6 +327,10 @@ const REGIONS = [
   { id: 'east-asia', label: 'East Asia', center: [122.0, 29.0], zoom: 3.8, hubs: [{ lat: 37.46, lon: 126.441, dist: 220 }, { lat: 31.144, lon: 121.808, dist: 220 }, { lat: 23.392, lon: 113.299, dist: 220 }, { lat: 25.077, lon: 121.233, dist: 220 }] }
 ];
 
+function isMobileViewport() {
+  return window.innerWidth <= 640;
+}
+
 function stableHashInt(str) {
   let hash = 2166136261;
   const s = String(str || 'FLT');
@@ -435,7 +439,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-// Search, filter & QoL state
+// Search, filter & dropdown state
 let useMetricUnits = false;
 let isLivePaused = false;
 let routeFromQuery = '';
@@ -443,6 +447,9 @@ let routeToQuery = '';
 let modelFilterQuery = '';
 let modelPresetSelect = 'ALL';
 let isResolvingRoutes = false;
+
+let isSearchOpen = !isMobileViewport();
+let isInfoOpen = !isMobileViewport();
 
 function formatAltitudePair(altMeters) {
   const m = Math.max(0, Math.round(Number(altMeters) || 0));
@@ -886,19 +893,22 @@ const compassControl = new mapboxgl.NavigationControl({
   showZoom: false,
   visualizePitch: true
 });
-map.addControl(compassControl, 'bottom-left');
+map.addControl(compassControl, 'bottom-right');
 
-function dockCompassNextToInfoBox() {
+function dockCompass() {
   const ctrl = compassControl?._container;
   if (!ctrl) return;
+  const mobile = isMobileViewport();
   ctrl.style.position = 'fixed';
-  ctrl.style.bottom = '14px';
-  ctrl.style.left = '318px';
+  ctrl.style.bottom = mobile ? '46px' : '50px';
+  ctrl.style.right = '12px';
+  ctrl.style.left = 'auto';
   ctrl.style.margin = '0';
   ctrl.style.zIndex = '32';
 }
 
-function dockInfoBoxBottomLeft() {
+function applyInfoBoxLayout() {
+  const mobile = isMobileViewport();
   const hud =
     document.getElementById('flight-hud') ||
     document.getElementById('flight-info') ||
@@ -908,42 +918,52 @@ function dockInfoBoxBottomLeft() {
 
   if (hud) {
     hud.style.position = 'fixed';
-    hud.style.bottom = '14px';
-    hud.style.left = '14px';
-    hud.style.top = 'auto';
+    hud.style.top = '12px';
+    hud.style.left = '12px';
     hud.style.right = 'auto';
-    hud.style.width = '296px';
-    hud.style.maxWidth = 'calc(100vw - 85px)';
+    hud.style.bottom = 'auto';
+    hud.style.width = mobile ? '156px' : '296px';
+    hud.style.maxWidth = mobile ? 'calc(50vw - 18px)' : '320px';
+    hud.style.maxHeight = mobile ? '70vh' : 'calc(100vh - 180px)';
+    hud.style.overflowY = 'auto';
+    hud.style.padding = mobile ? '7px 8px' : '9px 10px';
+    hud.style.borderRadius = '10px';
     hud.style.zIndex = '35';
     hud.style.pointerEvents = 'auto';
   }
+
+  const body = document.getElementById('flight-info-collapsible');
+  const arrow = document.getElementById('info-dropdown-arrow');
+  if (body) body.style.display = isInfoOpen ? 'block' : 'none';
+  if (arrow) arrow.textContent = isInfoOpen ? '▲' : '▼';
 }
 
 function getEffectiveCameraValues(flight) {
   const heading = Number(flight?.heading ?? 0);
   const altMeters = Math.max(0, Number(flight?.alt ?? 0));
   const altFactor = clampVal(altMeters / MAX_3D_ALTITUDE_M, 0, 1);
-  const dynamicTailZoom = TAIL_ZOOM - altFactor * 0.9;
-  const dynamicTailPitch = Math.min(TAIL_PITCH, 64) - altFactor * 10;
+
+  const dynamicTailZoom = TAIL_ZOOM - 0.75 - altFactor * 2.1;
+  const dynamicTailPitch = 42 - altFactor * 6;
 
   if (cameraMode === 'free') {
     return {
-      zoom: clampVal(freeCamState.zoom, 10.5, 18.5),
+      zoom: clampVal(freeCamState.zoom, 10.0, 18.5),
       bearing: normalizeBearingDeg(freeCamState.bearing),
-      pitch: clampVal(freeCamState.pitch, 0, 82)
+      pitch: clampVal(freeCamState.pitch, 0, 65)
     };
   }
   if (cameraMode === 'underbody') {
     return {
-      zoom: clampVal(UNDERBODY_ZOOM - altFactor * 0.8, 11, 18.5),
+      zoom: clampVal(UNDERBODY_ZOOM - 0.6 - altFactor * 1.8, 10.5, 18.5),
       bearing: normalizeBearingDeg(heading + UNDERBODY_SIDE_ANGLE_DEG),
-      pitch: UNDERBODY_PITCH
+      pitch: Math.min(UNDERBODY_PITCH, 32)
     };
   }
   return {
-    zoom: clampVal(dynamicTailZoom, 10.5, 18.5),
+    zoom: clampVal(dynamicTailZoom, 10.0, 18.5),
     bearing: normalizeBearingDeg(heading + tailOffsets.dirDeltaDeg),
-    pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 82)
+    pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 65)
   };
 }
 
@@ -1151,7 +1171,7 @@ const plane3DLayer = {
         modelAltMeters
       );
       const meterUnit = mercator.meterInMercatorCoordinateUnits();
-      const scale = meterUnit * 14;
+      const scale = meterUnit * 32;
 
       const activeModelKey =
         this.activeMeshKey?.split(':')[1] || resolveModelKey(selectedFlight.aircraftType);
@@ -1210,8 +1230,8 @@ function renderSearchMatchesList() {
   listEl.style.display = 'flex';
 
   if (matches.length === 0) {
-    listEl.innerHTML = `<div style="font-size:11px;color:#94a3b8;padding:4px 2px;">${
-      isResolvingRoutes ? 'Checking callsign routes...' : 'No matching flights in loaded traffic.'
+    listEl.innerHTML = `<div style="font-size:10px;color:#94a3b8;padding:4px 2px;">${
+      isResolvingRoutes ? 'Checking routes...' : 'No matches.'
     }</div>`;
     return;
   }
@@ -1220,17 +1240,17 @@ function renderSearchMatchesList() {
     .map((f) => {
       const routeTag =
         f.originIcao || f.destinationIcao
-          ? `${escapeHtml(f.originIcao || '?')} → ${escapeHtml(f.destinationIcao || '?')}`
-          : 'Route pending';
+          ? `${escapeHtml(f.originIcao || '?')}→${escapeHtml(f.destinationIcao || '?')}`
+          : '—';
       return `
         <button
           type="button"
           data-pick-flight="${escapeHtml(f.id)}"
-          style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;text-align:left;padding:5px 7px;border-radius:6px;border:1px solid rgba(148,163,184,0.22);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:11px;cursor:pointer;"
+          style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;text-align:left;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.22);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:10px;cursor:pointer;"
         >
           <span style="font-weight:700;color:#38bdf8;">${escapeHtml(f.callsign)}</span>
           <span style="color:#cbd5e1;">${escapeHtml(f.aircraftType)}</span>
-          <span style="color:#94a3b8;font-size:10px;">${routeTag}</span>
+          <span style="color:#94a3b8;">${routeTag}</span>
         </button>
       `;
     })
@@ -1308,7 +1328,7 @@ function updateTopRightStatus(msg = '') {
   if (customPoints.length > 0) sourceParts.push(`${customPoints.length} spot(s)`);
 
   if (sourceParts.length === 0 && flights.length === 0) {
-    statusEl.textContent = `Select a region or click the map${pauseText}`;
+    statusEl.textContent = `Pick region or tap map${pauseText}`;
   } else {
     statusEl.textContent = `${countText}${sourceParts.length ? ` • ${sourceParts.join(' + ')}` : ''}${pauseText}`;
   }
@@ -1336,8 +1356,8 @@ function ensureAttributesSideDrawer() {
     trigger.textContent = 'Attributes';
     trigger.style.cssText = [
       'position:fixed',
-      'bottom:14px',
-      'right:14px',
+      'bottom:12px',
+      'right:12px',
       'z-index:36',
       'padding:4px 9px',
       'border-radius:6px',
@@ -1345,7 +1365,7 @@ function ensureAttributesSideDrawer() {
       'background:rgba(15,23,42,0.88)',
       'backdrop-filter:blur(8px)',
       'color:#94a3b8',
-      'font-size:11px',
+      'font-size:10px',
       'font-weight:600',
       'font-family:system-ui,-apple-system,sans-serif',
       'cursor:pointer',
@@ -1434,22 +1454,39 @@ function ensureAttributesSideDrawer() {
   }
 }
 
+function applySearchBoxLayout() {
+  const panel = document.getElementById('tr-region-panel');
+  const body = document.getElementById('tr-search-collapsible');
+  const arrow = document.getElementById('search-dropdown-arrow');
+  if (!panel) return;
+
+  const mobile = isMobileViewport();
+  panel.style.top = '12px';
+  panel.style.right = '12px';
+  panel.style.left = 'auto';
+  panel.style.width = mobile ? '156px' : '268px';
+  panel.style.maxWidth = mobile ? 'calc(50vw - 18px)' : '290px';
+  panel.style.maxHeight = mobile ? '70vh' : 'calc(100vh - 110px)';
+  panel.style.overflowY = 'auto';
+  panel.style.padding = mobile ? '7px 8px' : '9px 10px';
+
+  if (body) body.style.display = isSearchOpen ? 'flex' : 'none';
+  if (arrow) arrow.textContent = isSearchOpen ? '▲' : '▼';
+}
+
 function ensureTopRightRegionDropdown() {
   document.getElementById('tl-region-panel')?.remove();
-  if (document.getElementById('tr-region-panel')) return;
+  if (document.getElementById('tr-region-panel')) {
+    applySearchBoxLayout();
+    return;
+  }
 
   const panel = document.createElement('div');
   panel.id = 'tr-region-panel';
   panel.style.position = 'fixed';
-  panel.style.top = '14px';
-  panel.style.right = '14px';
   panel.style.zIndex = '35';
-  panel.style.width = '268px';
-  panel.style.maxHeight = 'calc(100vh - 32px)';
-  panel.style.overflowY = 'auto';
-  panel.style.padding = '9px 10px';
   panel.style.borderRadius = '10px';
-  panel.style.background = 'rgba(15, 23, 42, 0.9)';
+  panel.style.background = 'rgba(15, 23, 42, 0.92)';
   panel.style.backdropFilter = 'blur(8px)';
   panel.style.border = '1px solid rgba(148, 163, 184, 0.25)';
   panel.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
@@ -1461,52 +1498,54 @@ function ensureTopRightRegionDropdown() {
   ).join('');
 
   panel.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
-      <label for="tr-region-select" style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Region &amp; Search</label>
-      <div style="display:flex;gap:4px;">
-        <button id="qol-refresh-btn" type="button" title="Refresh now (R)" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.25);color:#bae6fd;font-size:10px;cursor:pointer;">Sync</button>
-        <button id="qol-pause-btn" type="button" title="Pause/resume polling" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:10px;cursor:pointer;">Pause</button>
-        <button id="tr-region-clear" type="button" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:10px;cursor:pointer;">Clear</button>
+    <button id="search-dropdown-toggle" type="button" style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;background:transparent;border:none;padding:0;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;cursor:pointer;">
+      <span>Search &amp; Region</span>
+      <span id="search-dropdown-arrow" style="color:#94a3b8;font-size:9px;">${isSearchOpen ? '▲' : '▼'}</span>
+    </button>
+
+    <div id="tr-search-collapsible" style="display:${isSearchOpen ? 'flex' : 'none'};flex-direction:column;margin-top:6px;">
+      <div style="display:flex;gap:3px;margin-bottom:5px;flex-wrap:wrap;">
+        <button id="qol-refresh-btn" type="button" title="Refresh now (R)" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.25);color:#bae6fd;font-size:9px;cursor:pointer;">Sync</button>
+        <button id="qol-pause-btn" type="button" title="Pause/resume polling" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:9px;cursor:pointer;">Pause</button>
+        <button id="tr-region-clear" type="button" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:9px;cursor:pointer;">Clear</button>
       </div>
-    </div>
 
-    <select
-      id="tr-region-select"
-      style="width:100%;padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;outline:none;"
-    >
-      <option value="">-- Choose a region or patch --</option>
-      ${optionsHtml}
-    </select>
+      <select
+        id="tr-region-select"
+        style="width:100%;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#f8fafc;font-size:11px;font-weight:600;cursor:pointer;outline:none;"
+      >
+        <option value="">-- Choose region --</option>
+        ${optionsHtml}
+      </select>
 
-    <div id="tr-region-status" style="margin-top:5px;font-size:11px;color:#94a3b8;line-height:1.3;"></div>
+      <div id="tr-region-status" style="margin-top:4px;font-size:10px;color:#94a3b8;line-height:1.25;"></div>
 
-    <div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:5px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;">
-        <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;">Airport Route</span>
-        <button id="route-lookup-btn" type="button" style="padding:2px 6px;border-radius:4px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.28);color:#e0f2fe;font-size:10px;cursor:pointer;">Lookup Routes</button>
+      <div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:4px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+          <span style="font-size:9px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">Route</span>
+          <button id="route-lookup-btn" type="button" style="padding:2px 5px;border-radius:4px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.28);color:#e0f2fe;font-size:9px;cursor:pointer;">Lookup</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+          <input
+            id="route-from-input"
+            type="text"
+            placeholder="From"
+            style="width:100%;box-sizing:border-box;padding:3px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:10px;outline:none;"
+          />
+          <input
+            id="route-to-input"
+            type="text"
+            placeholder="To"
+            style="width:100%;box-sizing:border-box;padding:3px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:10px;outline:none;"
+          />
+        </div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
-        <input
-          id="route-from-input"
-          type="text"
-          placeholder="From (EGLL / LHR)"
-          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
-        />
-        <input
-          id="route-to-input"
-          type="text"
-          placeholder="To (KJFK / JFK)"
-          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
-        />
-      </div>
-    </div>
 
-    <div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:5px;">
-      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;">Plane Model Filter</span>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+      <div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:4px;">
+        <span style="font-size:9px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">Model Filter</span>
         <select
           id="model-preset-select"
-          style="width:100%;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+          style="width:100%;padding:3px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:10px;outline:none;"
         >
           <option value="ALL">All Models</option>
           <option value="A350">Airbus A350/A380</option>
@@ -1522,21 +1561,28 @@ function ensureTopRightRegionDropdown() {
         <input
           id="model-search-input"
           type="text"
-          placeholder="Type e.g. A359, B789"
-          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+          placeholder="Type (A359, B789)"
+          style="width:100%;box-sizing:border-box;padding:3px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:10px;outline:none;"
         />
       </div>
-    </div>
 
-    <div id="search-results-list" style="display:none;flex-direction:column;gap:4px;margin-top:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);"></div>
+      <div id="search-results-list" style="display:none;flex-direction:column;gap:3px;margin-top:6px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.18);"></div>
 
-    <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);display:flex;align-items:center;justify-content:space-between;gap:6px;">
-      <button id="qol-units-btn" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;">Units: FT / KT</button>
-      <button id="qol-reset-filters-btn" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#cbd5e1;font-size:10px;cursor:pointer;">Reset Filters</button>
+      <div style="margin-top:7px;padding-top:5px;border-top:1px solid rgba(148,163,184,0.18);display:flex;align-items:center;justify-content:space-between;gap:3px;flex-wrap:wrap;">
+        <button id="qol-units-btn" type="button" style="padding:2px 5px;border-radius:4px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#e2e8f0;font-size:9px;font-weight:600;cursor:pointer;">FT/KT</button>
+        <button id="qol-reset-filters-btn" type="button" style="padding:2px 5px;border-radius:4px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#cbd5e1;font-size:9px;cursor:pointer;">Reset</button>
+      </div>
     </div>
   `;
 
   document.body.appendChild(panel);
+  applySearchBoxLayout();
+
+  document.getElementById('search-dropdown-toggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isSearchOpen = !isSearchOpen;
+    applySearchBoxLayout();
+  });
 
   const selectEl = document.getElementById('tr-region-select');
   selectEl?.addEventListener('change', (e) => {
@@ -1576,7 +1622,7 @@ function ensureTopRightRegionDropdown() {
 
   document.getElementById('qol-units-btn')?.addEventListener('click', (e) => {
     useMetricUnits = !useMetricUnits;
-    e.currentTarget.textContent = useMetricUnits ? 'Units: M / KM/H' : 'Units: FT / KT';
+    e.currentTarget.textContent = useMetricUnits ? 'M/KMH' : 'FT/KT';
     if (selectedFlight) {
       updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
     }
@@ -1668,6 +1714,13 @@ function handleCameraSliderChange(e) {
 document.addEventListener('input', handleCameraSliderChange);
 
 document.addEventListener('click', (e) => {
+  if (e.target instanceof Element && e.target.closest('#info-dropdown-toggle')) {
+    e.stopPropagation();
+    isInfoOpen = !isInfoOpen;
+    applyInfoBoxLayout();
+    return;
+  }
+
   const pickBtn = e.target instanceof Element ? e.target.closest('[data-pick-flight]') : null;
   if (pickBtn) {
     const targetId = pickBtn.getAttribute('data-pick-flight');
@@ -1732,12 +1785,24 @@ document.addEventListener('click', (e) => {
   map.triggerRepaint();
 });
 
+window.addEventListener('resize', () => {
+  applyInfoBoxLayout();
+  applySearchBoxLayout();
+  dockCompass();
+  const wrapper = document.getElementById('cam-controls-wrapper');
+  if (wrapper) {
+    wrapper.style.width = isMobileViewport() ? '176px' : '236px';
+  }
+});
+
 document.addEventListener('keydown', (e) => {
   const activeTag = document.activeElement?.tagName?.toLowerCase();
   const isTyping = activeTag === 'input' || activeTag === 'select' || activeTag === 'textarea';
 
   if (e.key === '/' && !isTyping) {
     e.preventDefault();
+    isSearchOpen = true;
+    applySearchBoxLayout();
     document.getElementById('route-from-input')?.focus();
   } else if (e.key === 'Escape') {
     setAttributesDrawerOpen(false);
@@ -1749,70 +1814,86 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-function ensurePersistentCameraBar(parentEl) {
+// Dedicated bottom-left box for 3D View controls
+function ensureBottomLeft3DBox() {
   let wrapper = document.getElementById('cam-controls-wrapper');
   if (!wrapper) {
     wrapper = document.createElement('div');
     wrapper.id = 'cam-controls-wrapper';
-    wrapper.style.cssText =
-      'padding:7px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.25);display:flex;flex-direction:column;gap:7px;pointer-events:auto;';
+    wrapper.style.cssText = [
+      'position:fixed',
+      'bottom:12px',
+      'left:12px',
+      'z-index:36',
+      'padding:7px 8px',
+      'border-radius:10px',
+      'background:rgba(15,23,42,0.92)',
+      'backdrop-filter:blur(8px)',
+      'border:1px solid rgba(148,163,184,0.25)',
+      'box-shadow:0 8px 24px rgba(0,0,0,0.35)',
+      'display:flex',
+      'flex-direction:column',
+      'gap:6px',
+      'color:#f8fafc',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'pointer-events:auto'
+    ].join(';');
 
     wrapper.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
         <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">3D View</span>
-        <button id="toggle-3d-btn" type="button" style="padding:3px 8px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">3D: OFF</button>
+        <button id="toggle-3d-btn" type="button" style="padding:2px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">3D: OFF</button>
       </div>
 
-      <div id="cam-mode-row" style="display:none;align-items:center;justify-content:space-between;gap:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
-        <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;font-weight:700;">Cam</span>
-        <div style="display:flex;gap:4px;">
-          <button data-cam-mode="tail" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
-          <button data-cam-mode="free" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
-          <button data-cam-mode="underbody" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
-        </div>
+      <div id="cam-mode-row" style="display:none;align-items:center;justify-content:space-between;gap:3px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);flex-wrap:wrap;">
+        <button data-cam-mode="tail" type="button" style="padding:2px 6px;border-radius:5px;font-size:9px;font-weight:700;cursor:pointer;">Tail</button>
+        <button data-cam-mode="free" type="button" style="padding:2px 6px;border-radius:5px;font-size:9px;font-weight:700;cursor:pointer;">Free</button>
+        <button data-cam-mode="underbody" type="button" style="padding:2px 6px;border-radius:5px;font-size:9px;font-weight:700;cursor:pointer;">Under</button>
       </div>
 
-      <div id="cam-sliders-panel" style="display:none;flex-direction:column;gap:5px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
-        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+      <div id="cam-sliders-panel" style="display:none;flex-direction:column;gap:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:9px;color:#cbd5e1;">
           <label for="cam-dist-slider">Distance</label>
           <span id="cam-dist-val" style="color:#38bdf8;font-weight:700;">0m X</span>
         </div>
         <input id="cam-dist-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
 
-        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:9px;color:#cbd5e1;">
           <label for="cam-dir-slider">Direction</label>
           <span id="cam-dir-val" style="color:#38bdf8;font-weight:700;">0°</span>
         </div>
         <input id="cam-dir-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
 
-        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:9px;color:#cbd5e1;">
           <label for="cam-angle-slider">Angle</label>
           <span id="cam-angle-val" style="color:#38bdf8;font-weight:700;">0°</span>
         </div>
         <input id="cam-angle-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
 
-        <div style="display:flex;justify-content:flex-end;margin-top:1px;">
-          <button id="cam-reset-btn" type="button" style="padding:2px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;">Reset Cam</button>
+        <div style="display:flex;justify-content:flex-end;">
+          <button id="cam-reset-btn" type="button" style="padding:2px 6px;border-radius:4px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:9px;font-weight:600;cursor:pointer;">Reset</button>
         </div>
       </div>
     `;
+    document.body.appendChild(wrapper);
   }
-  if (parentEl && wrapper.parentElement !== parentEl) {
-    parentEl.appendChild(wrapper);
-  }
+
+  wrapper.style.display = selectedFlight ? 'flex' : 'none';
+  wrapper.style.width = isMobileViewport() ? '176px' : '236px';
   syncCameraModeButtons();
   syncCameraSliderUI();
 }
 
 function updateFlightHud(flight, currentState) {
-  dockInfoBoxBottomLeft();
-  dockCompassNextToInfoBox();
+  applyInfoBoxLayout();
+  ensureBottomLeft3DBox();
+  dockCompass();
 
   const modelAltMeters = getScaledModelAltitudeMeters(currentState);
   const vRate = flight.verticalRateFpm || 0;
   const vRateLabel =
     currentState.alt <= GROUND_THRESHOLD_M
-      ? 'On Ground / Landing'
+      ? 'Ground'
       : vRate > 0
         ? `+${vRate} fpm`
         : vRate < 0
@@ -1828,12 +1909,29 @@ function updateFlightHud(flight, currentState) {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) {
-    callsignEl.textContent = `${flight.callsign} • ${acDetails.maker} ${acDetails.model}`;
+    callsignEl.textContent = `${flight.callsign} • ${acDetails.code}`;
   }
 
   if (detailsEl) {
     const hudParent = detailsEl.parentElement || detailsEl;
-    ensurePersistentCameraBar(hudParent);
+    if (!document.getElementById('info-dropdown-toggle')) {
+      const headerBtn = document.createElement('button');
+      headerBtn.id = 'info-dropdown-toggle';
+      headerBtn.type = 'button';
+      headerBtn.style.cssText =
+        'display:flex;align-items:center;justify-content:space-between;width:100%;background:transparent;border:none;padding:0 0 4px;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.05em;font-weight:700;cursor:pointer;';
+      headerBtn.innerHTML = `<span>Aircraft Info</span><span id="info-dropdown-arrow" style="color:#94a3b8;font-size:9px;">${isInfoOpen ? '▲' : '▼'}</span>`;
+      hudParent.insertBefore(headerBtn, hudParent.firstChild);
+    }
+
+    let collapsibleWrap = document.getElementById('flight-info-collapsible');
+    if (!collapsibleWrap) {
+      collapsibleWrap = document.createElement('div');
+      collapsibleWrap.id = 'flight-info-collapsible';
+      detailsEl.parentNode?.insertBefore(collapsibleWrap, detailsEl.nextSibling);
+      collapsibleWrap.appendChild(detailsEl);
+    }
+    collapsibleWrap.style.display = isInfoOpen ? 'block' : 'none';
 
     let telemetryBox = document.getElementById('flight-telemetry-body');
     if (!telemetryBox) {
@@ -1844,32 +1942,24 @@ function updateFlightHud(flight, currentState) {
     }
 
     telemetryBox.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:7px;margin-top:7px;font-size:12px;line-height:1.42;">
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Flight Route &amp; ETA</div>
-          <div style="margin-bottom:4px;">
-            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">From</div>
-            <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} (${escapeHtml(routeInfo.departureLabel)})</div>
-          </div>
-          <div style="margin-bottom:6px;">
-            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">To</div>
-            <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} (${escapeHtml(routeInfo.etaLabel)})</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <div style="flex:1;height:6px;border-radius:999px;background:rgba(51,65,85,0.9);overflow:hidden;">
+      <div style="display:flex;flex-direction:column;gap:5px;margin-top:4px;font-size:10px;line-height:1.35;">
+        <div style="padding:5px 6px;border-radius:7px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
+          <div style="color:#94a3b8;font-size:9px;">From: <b style="color:#f8fafc;">${escapeHtml(routeInfo.originLabel)}</b> (${escapeHtml(routeInfo.departureLabel)})</div>
+          <div style="color:#94a3b8;font-size:9px;margin-top:2px;">To: <b style="color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)}</b> (${escapeHtml(routeInfo.etaLabel)})</div>
+          <div style="display:flex;align-items:center;gap:5px;margin-top:4px;">
+            <div style="flex:1;height:5px;border-radius:999px;background:rgba(51,65,85,0.9);overflow:hidden;">
               <div style="width:${routeInfo.progressPct}%;height:100%;background:linear-gradient(90deg,#38bdf8,#22d3ee);border-radius:999px;"></div>
             </div>
-            <span style="font-weight:700;color:#38bdf8;min-width:36px;text-align:right;">${routeInfo.progressPct}%</span>
+            <span style="font-weight:700;color:#38bdf8;">${routeInfo.progressPct}%</span>
           </div>
-          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">ETA in: ${escapeHtml(routeInfo.remainingLabel)} • Dist: ${escapeHtml(routeInfo.distanceLabel)}</div>
+          <div style="margin-top:3px;color:#94a3b8;font-size:9px;">ETA: ${escapeHtml(routeInfo.remainingLabel)} • ${escapeHtml(routeInfo.distanceLabel)}</div>
         </div>
 
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Aircraft &amp; Telemetry</div>
-          <div><b>Maker:</b> ${escapeHtml(acDetails.maker)} &nbsp;|&nbsp; <b>Model:</b> ${escapeHtml(acDetails.model)}</div>
-          <div><b>Type:</b> ${escapeHtml(acDetails.code)} &nbsp;|&nbsp; <b>Mesh:</b> ${escapeHtml(modelKey)}.glb</div>
-          <div><b>Reg:</b> ${escapeHtml(flight.reg)} &nbsp;|&nbsp; <b>ICAO:</b> ${escapeHtml(flight.hex)}</div>
-          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${modelAltMeters}m` : ''}</div>
+        <div style="padding:5px 6px;border-radius:7px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
+          <div><b>Model:</b> ${escapeHtml(acDetails.maker)} ${escapeHtml(acDetails.model)}</div>
+          <div><b>Mesh:</b> ${escapeHtml(modelKey)}.glb • <b>Reg:</b> ${escapeHtml(flight.reg)}</div>
+          <div><b>ICAO:</b> ${escapeHtml(flight.hex)} • <b>Sqk:</b> ${escapeHtml(flight.squawk)}</div>
+          <div><b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${modelAltMeters}m` : ''}</div>
           <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${escapeHtml(formatSpeedLabel(flight.speedKnots))} • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
@@ -1945,10 +2035,19 @@ function updateAircraftCamera(flight, liveState, force = false) {
 
   const camVals = getEffectiveCameraValues({ ...flight, alt: liveState.alt });
 
+  let targetLng = liveState.lng;
+  let targetLat = liveState.lat;
+  if (cameraMode === 'tail') {
+    const backBearing = ((Number(flight.heading ?? 0) + tailOffsets.dirDeltaDeg + 180) % 360 + 360) % 360;
+    const backPt = destinationPoint(liveState.lat, liveState.lng, backBearing, 65);
+    targetLng = backPt.lng;
+    targetLat = backPt.lat;
+  }
+
   isProgrammaticCameraMove = true;
   try {
     map.jumpTo({
-      center: [liveState.lng, liveState.lat],
+      center: [targetLng, targetLat],
       zoom: camVals.zoom,
       pitch: camVals.pitch,
       bearing: camVals.bearing
@@ -1976,6 +2075,12 @@ function selectFlight(flight) {
   tailOffsets.angleDeltaDeg = 0;
   plane3DLayer.syncSelectedModel(null);
 
+  if (isMobileViewport()) {
+    isInfoOpen = false;
+    isSearchOpen = false;
+    applySearchBoxLayout();
+  }
+
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, liveState);
@@ -1987,7 +2092,8 @@ function clearSelectedFlight() {
   show3DModel = false;
   cameraMode = 'tail';
   plane3DLayer.syncSelectedModel(null);
-  document.getElementById('cam-controls-wrapper')?.remove();
+  const wrapper = document.getElementById('cam-controls-wrapper');
+  if (wrapper) wrapper.style.display = 'none';
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
 
@@ -1997,11 +2103,11 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to inspect its flight number route and info.';
+  if (detailsEl) detailsEl.textContent = 'Tap a plane icon to inspect flight info.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
-  dockInfoBoxBottomLeft();
-  dockCompassNextToInfoBox();
+  applyInfoBoxLayout();
+  dockCompass();
 }
 
 const clearBtnEl = document.getElementById('clear-3d-btn');
@@ -2143,7 +2249,7 @@ async function fetchPointsForSource(points, regionId, labelText) {
     if (collected.length > 0) {
       mergeFlightsData(collected, Date.now(), regionId);
     } else {
-      updateTopRightStatus(`No flights found for ${labelText}`);
+      updateTopRightStatus(`No flights for ${labelText}`);
     }
   } catch (err) {
     console.warn('Region/point fetch failed:', err.message);
@@ -2170,7 +2276,7 @@ async function refreshActiveSources(force = false) {
   if (activePoints.length === 0) return;
 
   isFetching = true;
-  if (force) updateTopRightStatus('Syncing live traffic...');
+  if (force) updateTopRightStatus('Syncing...');
   try {
     for (const item of activePoints) {
       const ac = await fetchSinglePoint(item.pt).catch(() => []);
@@ -2213,8 +2319,9 @@ map.on('style.load', () => {
   styleReady = true;
   ensureTopRightRegionDropdown();
   ensureAttributesSideDrawer();
-  dockInfoBoxBottomLeft();
-  dockCompassNextToInfoBox();
+  ensureBottomLeft3DBox();
+  applyInfoBoxLayout();
+  dockCompass();
 
   const planeImg = createPlaneSilhouetteImageData(64);
   if (!map.hasImage('fr24-plane-icon')) {
