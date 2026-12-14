@@ -1,0 +1,1 @@
+window.MAPBOX_TOKEN = 'pk.eyJ1IjoiZmFpemtoYW43Mzc4OTEiLCJhIjoiY214bjJ3OW5jMDBqdDMwcXNsem10MnBzdSJ9.dB1uJLNYDIIlygl3nvUJFg';
