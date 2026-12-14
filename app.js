@@ -625,7 +625,7 @@ function computeFlightState(flight) {
   return { lng: pos.lng, lat: pos.lat, alt: liveAlt };
 }
 
-// 3D model elevation capped at 5000m (0m when on ground / landing)
+// 3D model elevation is strictly the plane's height (capped at 5000m, 0m when on ground / landing)
 function getScaledModelAltitudeMeters(stateOrFlight) {
   const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
   if (stateOrFlight?.onGround || realAlt <= GROUND_THRESHOLD_M) return 0;
@@ -711,8 +711,8 @@ let selectedFlight = null;
 let show3DModel = false;
 let cameraMode = 'tail';
 
-const tailOffsets = { zoomDelta: 0, dirDeltaDeg: 0, angleDeltaDeg: 0 };
-const freeCamState = { zoom: 15.0, bearing: 0, pitch: 55 };
+const tailOffsets = { xOffsetMeters: 0, dirDeltaDeg: 0, angleDeltaDeg: 0 };
+const freeCamState = { zoom: 15.0, bearing: 0, pitch: 55, xOffsetMeters: 0 };
 
 let renderErrorLogged = false;
 let styleReady = false;
@@ -941,10 +941,16 @@ function getEffectiveCameraValues(flight) {
     };
   }
   return {
-    zoom: clampVal(dynamicTailZoom + tailOffsets.zoomDelta, 10.5, 18.5),
+    zoom: clampVal(dynamicTailZoom, 10.5, 18.5),
     bearing: normalizeBearingDeg(heading + tailOffsets.dirDeltaDeg),
     pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 82)
   };
+}
+
+function getActiveXOffsetMeters() {
+  if (cameraMode === 'tail') return Number(tailOffsets.xOffsetMeters) || 0;
+  if (cameraMode === 'free') return Number(freeCamState.xOffsetMeters) || 0;
+  return 0;
 }
 
 function syncCameraSliderUI() {
@@ -955,25 +961,25 @@ function syncCameraSliderUI() {
   panel.style.display = supportsSliders ? 'flex' : 'none';
   if (!supportsSliders) return;
 
-  const hInput = document.getElementById('cam-height-slider');
+  const xInput = document.getElementById('cam-dist-slider');
   const dInput = document.getElementById('cam-dir-slider');
   const aInput = document.getElementById('cam-angle-slider');
-  const hVal = document.getElementById('cam-height-val');
+  const xVal = document.getElementById('cam-dist-val');
   const dVal = document.getElementById('cam-dir-val');
   const aVal = document.getElementById('cam-angle-val');
 
   if (cameraMode === 'tail') {
-    if (hInput) { hInput.min = '-5.0'; hInput.max = '4.0'; hInput.step = '0.1'; hInput.value = String(tailOffsets.zoomDelta.toFixed(1)); }
+    if (xInput) { xInput.min = '-250'; xInput.max = '250'; xInput.step = '5'; xInput.value = String(tailOffsets.xOffsetMeters); }
     if (dInput) { dInput.min = '-180'; dInput.max = '180'; dInput.step = '1'; dInput.value = String(tailOffsets.dirDeltaDeg); }
     if (aInput) { aInput.min = '-55'; aInput.max = '10'; aInput.step = '1'; aInput.value = String(tailOffsets.angleDeltaDeg); }
-    if (hVal) hVal.textContent = `${tailOffsets.zoomDelta > 0 ? '+' : ''}${tailOffsets.zoomDelta.toFixed(1)}z`;
+    if (xVal) xVal.textContent = `${tailOffsets.xOffsetMeters > 0 ? '+' : ''}${tailOffsets.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${tailOffsets.dirDeltaDeg > 0 ? '+' : ''}${tailOffsets.dirDeltaDeg}°`;
     if (aVal) aVal.textContent = `${tailOffsets.angleDeltaDeg > 0 ? '+' : ''}${tailOffsets.angleDeltaDeg}°`;
   } else if (cameraMode === 'free') {
-    if (hInput) { hInput.min = '11.5'; hInput.max = '18.0'; hInput.step = '0.1'; hInput.value = String(freeCamState.zoom.toFixed(1)); }
+    if (xInput) { xInput.min = '-250'; xInput.max = '250'; xInput.step = '5'; xInput.value = String(freeCamState.xOffsetMeters); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
     if (aInput) { aInput.min = '0'; aInput.max = '80'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
-    if (hVal) hVal.textContent = `z${freeCamState.zoom.toFixed(1)}`;
+    if (xVal) xVal.textContent = `${freeCamState.xOffsetMeters > 0 ? '+' : ''}${freeCamState.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
   }
@@ -1144,7 +1150,8 @@ const plane3DLayer = {
         [liveState.lng, liveState.lat],
         modelAltMeters
       );
-      const scale = mercator.meterInMercatorCoordinateUnits() * 14;
+      const meterUnit = mercator.meterInMercatorCoordinateUnits();
+      const scale = meterUnit * 14;
 
       const activeModelKey =
         this.activeMeshKey?.split(':')[1] || resolveModelKey(selectedFlight.aircraftType);
@@ -1158,13 +1165,21 @@ const plane3DLayer = {
 
       const rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2 + climbPitchRad);
       const rotY = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 1, 0), compassYawRad);
+      const orientMat = new THREE.Matrix4().multiplyMatrices(rotX, rotY);
+
+      // Offset along local X axis of the plane without altering its altitude
+      const xOffsetMeters = getActiveXOffsetMeters();
+      const localX = new THREE.Vector3(xOffsetMeters * meterUnit, 0, 0).applyMatrix4(orientMat);
 
       const m = new THREE.Matrix4().fromArray(matrix);
       const l = new THREE.Matrix4()
-        .makeTranslation(mercator.x, mercator.y, mercator.z)
+        .makeTranslation(
+          mercator.x + localX.x,
+          mercator.y - localX.y,
+          mercator.z + localX.z
+        )
         .scale(new THREE.Vector3(scale, -scale, scale))
-        .multiply(rotX)
-        .multiply(rotY);
+        .multiply(orientMat);
 
       this.camera.projectionMatrix = m.multiply(l);
       this.renderer.resetState();
@@ -1636,17 +1651,18 @@ function handleCameraSliderChange(e) {
   if (!Number.isFinite(val)) return;
 
   if (cameraMode === 'tail') {
-    if (input.id === 'cam-height-slider') tailOffsets.zoomDelta = Number(val.toFixed(1));
+    if (input.id === 'cam-dist-slider') tailOffsets.xOffsetMeters = Math.round(val);
     if (input.id === 'cam-dir-slider') tailOffsets.dirDeltaDeg = normalizeSignedAngleDeg(val);
     if (input.id === 'cam-angle-slider') tailOffsets.angleDeltaDeg = Math.round(val);
   } else if (cameraMode === 'free') {
-    if (input.id === 'cam-height-slider') freeCamState.zoom = Number(val.toFixed(1));
+    if (input.id === 'cam-dist-slider') freeCamState.xOffsetMeters = Math.round(val);
     if (input.id === 'cam-dir-slider') freeCamState.bearing = normalizeBearingDeg(val);
     if (input.id === 'cam-angle-slider') freeCamState.pitch = Math.round(val);
   }
 
   syncCameraSliderUI();
   updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+  map.triggerRepaint();
 }
 
 document.addEventListener('input', handleCameraSliderChange);
@@ -1670,7 +1686,7 @@ document.addEventListener('click', (e) => {
     show3DModel = !show3DModel;
     if (show3DModel) {
       cameraMode = 'tail';
-      tailOffsets.zoomDelta = 0;
+      tailOffsets.xOffsetMeters = 0;
       tailOffsets.dirDeltaDeg = 0;
       tailOffsets.angleDeltaDeg = 0;
       plane3DLayer.syncSelectedModel(selectedFlight);
@@ -1686,16 +1702,18 @@ document.addEventListener('click', (e) => {
 
   if (target.id === 'cam-reset-btn') {
     if (cameraMode === 'tail') {
-      tailOffsets.zoomDelta = 0;
+      tailOffsets.xOffsetMeters = 0;
       tailOffsets.dirDeltaDeg = 0;
       tailOffsets.angleDeltaDeg = 0;
     } else if (cameraMode === 'free') {
+      freeCamState.xOffsetMeters = 0;
       freeCamState.zoom = TAIL_ZOOM;
       freeCamState.bearing = normalizeBearingDeg(selectedFlight.heading);
       freeCamState.pitch = 55;
     }
     syncCameraSliderUI();
     updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+    map.triggerRepaint();
     return;
   }
 
@@ -1711,6 +1729,7 @@ document.addEventListener('click', (e) => {
   syncCameraModeButtons();
   syncCameraSliderUI();
   updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+  map.triggerRepaint();
 });
 
 document.addEventListener('keydown', (e) => {
@@ -1755,10 +1774,10 @@ function ensurePersistentCameraBar(parentEl) {
 
       <div id="cam-sliders-panel" style="display:none;flex-direction:column;gap:5px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
-          <label for="cam-height-slider">Height</label>
-          <span id="cam-height-val" style="color:#38bdf8;font-weight:700;">0.0z</span>
+          <label for="cam-dist-slider">Distance</label>
+          <span id="cam-dist-val" style="color:#38bdf8;font-weight:700;">0m X</span>
         </div>
-        <input id="cam-height-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
+        <input id="cam-dist-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
 
         <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
           <label for="cam-dir-slider">Direction</label>
@@ -1952,7 +1971,7 @@ function selectFlight(flight) {
   };
   show3DModel = false;
   cameraMode = 'tail';
-  tailOffsets.zoomDelta = 0;
+  tailOffsets.xOffsetMeters = 0;
   tailOffsets.dirDeltaDeg = 0;
   tailOffsets.angleDeltaDeg = 0;
   plane3DLayer.syncSelectedModel(null);
