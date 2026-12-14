@@ -459,10 +459,9 @@ function setFlightsData(incomingFlights) {
 
 async function fetchLiveFlights() {
   try {
-    const url = 'https://opensky-network.org/api/states/all';
-    const res = await fetch(url);
+    const res = await fetch('/api/flights');
     if (!res.ok) {
-      throw new Error(`OpenSky HTTP ${res.status}`);
+      throw new Error(`Flights API HTTP ${res.status}`);
     }
 
     const data = await res.json();
