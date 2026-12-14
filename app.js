@@ -16,7 +16,7 @@ const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
-const MAX_LIVE_FLIGHTS = 1000;
+const MAX_LIVE_FLIGHTS = 1200;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
@@ -31,35 +31,47 @@ const REGIONS = [
     id: 'usa',
     label: 'USA',
     center: [-96.0, 38.0],
-    zoom: 3.6,
+    zoom: 3.5,
     hubs: [
       { lat: 40.641, lon: -73.778, dist: 250 }, // New York / Northeast
+      { lat: 38.944, lon: -77.456, dist: 250 }, // Washington DC / Mid-Atlantic
+      { lat: 33.64, lon: -84.427, dist: 250 },  // Atlanta / Southeast
+      { lat: 25.795, lon: -80.29, dist: 250 },  // Miami / South Florida
       { lat: 41.978, lon: -87.904, dist: 250 }, // Chicago / Midwest
-      { lat: 33.64, lon: -84.427, dist: 250 },   // Atlanta / Southeast
-      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / South Central
-      { lat: 33.942, lon: -118.408, dist: 250 } // Los Angeles / West Coast
+      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / Texas
+      { lat: 39.861, lon: -104.673, dist: 250 },// Denver / Mountain
+      { lat: 33.942, lon: -118.408, dist: 250 },// Los Angeles / SoCal
+      { lat: 37.619, lon: -122.375, dist: 250 },// San Francisco / NorCal
+      { lat: 47.449, lon: -122.309, dist: 250 } // Seattle / Pacific NW
     ]
   },
   {
     id: 'na',
     label: 'NA',
-    center: [-98.0, 44.0],
-    zoom: 3.2,
+    center: [-98.0, 45.0],
+    zoom: 3.1,
     hubs: [
-      { lat: 43.677, lon: -79.631, dist: 250 }, // Toronto / Canada East
-      { lat: 49.195, lon: -123.182, dist: 250 },// Vancouver / Canada West
+      { lat: 43.677, lon: -79.631, dist: 250 }, // Toronto
+      { lat: 45.47, lon: -73.741, dist: 250 },  // Montreal
+      { lat: 51.114, lon: -114.02, dist: 250 }, // Calgary
+      { lat: 49.195, lon: -123.182, dist: 250 },// Vancouver
       { lat: 19.436, lon: -99.072, dist: 250 }, // Mexico City
-      { lat: 25.795, lon: -80.29, dist: 250 }   // Miami / South NA corridor
+      { lat: 20.522, lon: -103.311, dist: 250 },// Guadalajara
+      { lat: 21.037, lon: -86.877, dist: 250 }  // Cancun
     ]
   },
   {
     id: 'sa',
     label: 'SA',
     center: [-58.0, -18.0],
-    zoom: 3.3,
+    zoom: 3.2,
     hubs: [
-      { lat: -23.435, lon: -46.473, dist: 250 },// Sao Paulo / Brazil
-      { lat: -34.822, lon: -58.536, dist: 250 },// Buenos Aires / Argentina
+      { lat: -23.435, lon: -46.473, dist: 250 },// Sao Paulo
+      { lat: -22.81, lon: -43.25, dist: 250 },   // Rio de Janeiro
+      { lat: -19.624, lon: -43.971, dist: 250 },// Belo Horizonte
+      { lat: -3.776, lon: -38.532, dist: 250 }, // Fortaleza / NE Brazil
+      { lat: -34.822, lon: -58.536, dist: 250 },// Buenos Aires
+      { lat: -33.393, lon: -70.786, dist: 250 },// Santiago / Chile
       { lat: -12.022, lon: -77.114, dist: 250 },// Lima / Peru
       { lat: 4.702, lon: -74.147, dist: 250 }   // Bogota / Colombia
     ]
@@ -67,61 +79,81 @@ const REGIONS = [
   {
     id: 'india',
     label: 'India',
-    center: [78.5, 21.5],
-    zoom: 4.2,
+    center: [78.5, 21.0],
+    zoom: 4.1,
     hubs: [
-      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi / North India
-      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai / West India
-      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru / South India
-      { lat: 22.655, lon: 88.447, dist: 250 }   // Kolkata / East India
+      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi / North
+      { lat: 26.824, lon: 75.812, dist: 250 },  // Jaipur / NW
+      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai / West
+      { lat: 23.077, lon: 72.635, dist: 250 },  // Ahmedabad / Gujarat
+      { lat: 17.24, lon: 78.429, dist: 250 },    // Hyderabad / Central-South
+      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru / South
+      { lat: 12.994, lon: 80.171, dist: 250 },  // Chennai / SE
+      { lat: 22.655, lon: 88.447, dist: 250 }   // Kolkata / East
     ]
   },
   {
     id: 'me',
     label: 'Middle East',
-    center: [47.0, 26.0],
-    zoom: 4.3,
+    center: [46.0, 25.5],
+    zoom: 4.2,
     hubs: [
       { lat: 25.253, lon: 55.365, dist: 250 },  // Dubai / UAE
+      { lat: 24.433, lon: 54.651, dist: 250 },  // Abu Dhabi
       { lat: 25.273, lon: 51.608, dist: 250 },  // Doha / Qatar
-      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh / Saudi Arabia
-      { lat: 29.227, lon: 47.969, dist: 250 }   // Kuwait / Northern Gulf
+      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh / Saudi
+      { lat: 21.679, lon: 39.156, dist: 250 },  // Jeddah / Red Sea
+      { lat: 29.227, lon: 47.969, dist: 250 },  // Kuwait
+      { lat: 23.593, lon: 58.284, dist: 250 }   // Muscat / Oman
     ]
   },
   {
     id: 'west-africa',
     label: 'West Africa',
-    center: [3.0, 8.5],
-    zoom: 4.5,
+    center: [2.0, 9.0],
+    zoom: 4.3,
     hubs: [
       { lat: 9.007, lon: 7.263, dist: 250 },    // Abuja
       { lat: 6.577, lon: 3.321, dist: 250 },    // Lagos
-      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra
-      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar
+      { lat: 4.755, lon: 7.013, dist: 250 },    // Port Harcourt / Niger Delta
+      { lat: 12.036, lon: 8.525, dist: 250 },   // Kano / Northern Nigeria
+      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra / Ghana
+      { lat: 5.261, lon: -3.926, dist: 250 },   // Abidjan / Cote d'Ivoire
+      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar / Senegal
     ]
   },
   {
     id: 'europe',
     label: 'Europe',
-    center: [8.0, 48.5],
-    zoom: 3.9,
+    center: [10.0, 48.0],
+    zoom: 3.8,
     hubs: [
-      { lat: 51.5, lon: -0.12, dist: 250 },     // London
-      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris
-      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt
-      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul
+      { lat: 51.5, lon: -0.12, dist: 250 },     // London / UK
+      { lat: 53.421, lon: -6.27, dist: 250 },    // Dublin / Ireland
+      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris / France
+      { lat: 52.308, lon: 4.764, dist: 250 },    // Amsterdam / Benelux
+      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt / Germany
+      { lat: 40.493, lon: -3.566, dist: 250 },  // Madrid / Spain
+      { lat: 41.8, lon: 12.238, dist: 250 },     // Rome / Italy
+      { lat: 59.651, lon: 17.918, dist: 250 },  // Stockholm / Nordics
+      { lat: 52.166, lon: 20.967, dist: 250 },  // Warsaw / Central-East Europe
+      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul / SE Europe
     ]
   },
   {
     id: 'east-asia',
     label: 'East Asia',
-    center: [122.0, 28.0],
-    zoom: 3.8,
+    center: [118.0, 26.0],
+    zoom: 3.6,
     hubs: [
       { lat: 35.676, lon: 139.65, dist: 250 },   // Tokyo
+      { lat: 34.434, lon: 135.244, dist: 250 },  // Osaka / Kansai
       { lat: 37.46, lon: 126.441, dist: 250 },   // Seoul
+      { lat: 40.08, lon: 116.584, dist: 250 },   // Beijing / North China
       { lat: 31.144, lon: 121.808, dist: 250 },  // Shanghai
-      { lat: 22.308, lon: 113.918, dist: 250 }   // Hong Kong
+      { lat: 23.392, lon: 113.299, dist: 250 },  // Guangzhou / South China
+      { lat: 22.308, lon: 113.918, dist: 250 },  // Hong Kong
+      { lat: 25.077, lon: 121.233, dist: 250 }   // Taipei
     ]
   }
 ];
@@ -668,7 +700,7 @@ function updateTopLeftStatus(msg = '') {
   if (activeNames.length > 0) parts.push(activeNames.join(', '));
   if (customPoints.length > 0) parts.push(`${customPoints.length} spot(s)`);
   if (parts.length === 0) {
-    statusEl.textContent = 'Toggle a tab or click the map to load flights';
+    statusEl.textContent = 'Toggle a tab or click any empty map spot to fill gaps';
   } else {
     statusEl.textContent = `${flights.length} flights • ${parts.join(' + ')}`;
   }
@@ -1043,29 +1075,31 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
   }
 }
 
+async function fetchSinglePoint(pt) {
+  const params = new URLSearchParams({
+    lat: Number(pt.lat).toFixed(3),
+    lon: Number(pt.lon).toFixed(3),
+    dist: String(pt.dist || 250)
+  });
+  const res = await fetch(`/api/flights?${params.toString()}`, {
+    cache: 'no-store',
+    signal: AbortSignal.timeout(9500)
+  });
+  if (!res.ok) return [];
+  const data = await res.json();
+  return Array.isArray(data?.ac) ? data.ac : [];
+}
+
 async function fetchPointsForSource(points, regionId, labelText) {
   if (!styleReady || isFetching || !Array.isArray(points) || points.length === 0) return;
   isFetching = true;
   updateTopLeftStatus(`Loading ${labelText}...`);
 
   try {
-    const collected = [];
-    for (const pt of points) {
-      const params = new URLSearchParams({
-        lat: Number(pt.lat).toFixed(3),
-        lon: Number(pt.lon).toFixed(3),
-        dist: String(pt.dist || 250)
-      });
-      const res = await fetch(`/api/flights?${params.toString()}`, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(9500)
-      });
-      if (!res.ok) continue;
-      const data = await res.json();
-      if (Array.isArray(data?.ac)) {
-        collected.push(...data.ac);
-      }
-    }
+    const results = await Promise.all(
+      points.map((pt) => fetchSinglePoint(pt).catch(() => []))
+    );
+    const collected = results.flat();
 
     if (collected.length > 0) {
       mergeFlightsData(collected, Date.now(), regionId);
@@ -1083,14 +1117,28 @@ async function fetchPointsForSource(points, regionId, labelText) {
 async function refreshActiveSources() {
   if (!styleReady || isFetching) return;
 
-  for (const region of REGIONS) {
+  const activePoints = [];
+  REGIONS.forEach((region) => {
     if (activeRegionIds.has(region.id)) {
-      await fetchPointsForSource(region.hubs, region.id, region.label);
+      region.hubs.forEach((pt) => activePoints.push({ pt, regionId: region.id }));
     }
-  }
+  });
+  customPoints.slice(-4).forEach((pt) => {
+    activePoints.push({ pt, regionId: 'custom' });
+  });
 
-  for (const pt of customPoints.slice(-3)) {
-    await fetchPointsForSource([pt], 'custom', pt.label);
+  if (activePoints.length === 0) return;
+
+  isFetching = true;
+  try {
+    for (const item of activePoints) {
+      const ac = await fetchSinglePoint(item.pt).catch(() => []);
+      if (ac.length > 0) {
+        mergeFlightsData(ac, Date.now(), item.regionId);
+      }
+    }
+  } finally {
+    isFetching = false;
   }
 }
 
