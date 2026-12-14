@@ -231,16 +231,19 @@ let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
 let isFetchingFlights = false;
+let hasDoneInitialFetch = false;
 let lastHudTickMs = 0;
 
 const markerElementsById = new Map();
 const markersById = new Map();
 
-function updateMarkerVisibility(activeId) {
-  markerElementsById.forEach((el, id) => {
-    el.style.opacity = activeId === id ? '0' : '1';
-    el.style.pointerEvents = activeId === id ? 'none' : 'auto';
-  });
+function removeMarkerById(id) {
+  const marker = markersById.get(id);
+  if (marker) {
+    marker.remove();
+    markersById.delete(id);
+  }
+  markerElementsById.delete(id);
 }
 
 function buildRouteFeature(flight) {
@@ -324,8 +327,8 @@ const map = new mapboxgl.Map({
   container: 'map',
   style: 'mapbox://styles/mapbox/standard',
   center: [12.0, 24.0],
-  zoom: 2.3,
-  pitch: 30,
+  zoom: 2.0,
+  pitch: 25,
   bearing: 0,
   antialias: true
 });
@@ -581,7 +584,11 @@ function selectFlight(flight) {
     lng: livePos.lng,
     lat: livePos.lat
   };
-  updateMarkerVisibility(selectedFlight.id);
+
+  // Completely remove the 2D badge for the selected plane while 3D model is active
+  removeMarkerById(selectedFlight.id);
+  syncFlightMarkers(flights);
+
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, livePos);
   flyCameraTo3DPlane(selectedFlight);
@@ -590,7 +597,7 @@ function selectFlight(flight) {
 
 function clearSelectedFlight() {
   selectedFlight = null;
-  updateMarkerVisibility(null);
+  syncFlightMarkers(flights);
   syncFlightPathsLayer();
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
 
@@ -620,48 +627,54 @@ function syncFlightMarkers(flightList) {
   const activeIds = new Set(flightList.map((f) => f.id));
 
   markersById.forEach((marker, id) => {
-    if (!activeIds.has(id) && selectedFlight?.id !== id) {
-      marker.remove();
-      markersById.delete(id);
-      markerElementsById.delete(id);
+    if (!activeIds.has(id) || selectedFlight?.id === id) {
+      removeMarkerById(id);
     }
   });
 
   flightList.forEach((flight) => {
+    if (selectedFlight?.id === flight.id) {
+      removeMarkerById(flight.id);
+      return;
+    }
+
     let wrapper = markerElementsById.get(flight.id);
     let marker = markersById.get(flight.id);
     const livePos = computeFlightPosition(flight);
 
     if (!wrapper || !marker) {
       wrapper = document.createElement('div');
-      wrapper.style.width = '28px';
-      wrapper.style.height = '28px';
+      wrapper.style.width = '24px';
+      wrapper.style.height = '24px';
       wrapper.style.display = 'flex';
       wrapper.style.alignItems = 'center';
       wrapper.style.justifyContent = 'center';
       wrapper.style.cursor = 'pointer';
       wrapper.style.userSelect = 'none';
       wrapper.style.background = '#0284c7';
-      wrapper.style.border = '2px solid #f8fafc';
+      wrapper.style.border = '1.5px solid #f8fafc';
       wrapper.style.borderRadius = '999px';
-      wrapper.style.boxShadow = '0 2px 8px rgba(0,0,0,0.45)';
+      wrapper.style.boxShadow = '0 2px 6px rgba(0,0,0,0.45)';
 
       const icon = document.createElement('span');
       icon.className = 'plane-marker';
       icon.textContent = '✈';
       icon.style.color = '#ffffff';
-      icon.style.fontSize = '14px';
+      icon.style.fontSize = '12px';
       icon.style.lineHeight = '1';
       icon.style.display = 'inline-block';
       icon.style.transition = 'none';
 
       wrapper.appendChild(icon);
 
-      wrapper.addEventListener('pointerdown', (e) => {
+      const handleSelect = (e) => {
         e.stopPropagation();
         const latestFlight = flights.find((item) => item.id === flight.id) || flight;
         selectFlight(latestFlight);
-      });
+      };
+
+      wrapper.addEventListener('pointerdown', handleSelect);
+      wrapper.addEventListener('click', handleSelect);
 
       marker = new mapboxgl.Marker({ element: wrapper, anchor: 'center' })
         .setLngLat([livePos.lng, livePos.lat])
@@ -677,10 +690,6 @@ function syncFlightMarkers(flightList) {
     if (iconEl) {
       iconEl.style.transform = `rotate(${flight.heading - 45}deg)`;
     }
-
-    const isSelected = selectedFlight?.id === flight.id;
-    wrapper.style.opacity = isSelected ? '0' : '1';
-    wrapper.style.pointerEvents = isSelected ? 'none' : 'auto';
   });
 }
 
@@ -769,7 +778,8 @@ async function fetchLiveFlights() {
   isFetchingFlights = true;
 
   try {
-    const res = await fetch('/api/flights', {
+    const query = hasDoneInitialFetch ? '/api/flights' : '/api/flights?init=1';
+    const res = await fetch(query, {
       cache: 'no-store',
       signal: AbortSignal.timeout(9500)
     });
@@ -785,6 +795,7 @@ async function fetchLiveFlights() {
     );
 
     if (liveItems.length > 0) {
+      hasDoneInitialFetch = true;
       mergeFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
     }
   } catch (err) {
