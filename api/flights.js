@@ -1,3 +1,78 @@
+const routeCache = new Map();
+
+async function lookupCallsignRoute(callsign, headers) {
+  if (routeCache.has(callsign)) {
+    return routeCache.get(callsign);
+  }
+
+  // 1. Primary lookup: ADSBDB callsign route endpoint
+  try {
+    const adsbRes = await fetch(
+      `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`,
+      { headers, signal: AbortSignal.timeout(4000) }
+    );
+    if (adsbRes.ok) {
+      const data = await adsbRes.json();
+      const route = data?.response?.flightroute;
+      const origin = route?.origin?.icao_code || route?.origin?.iata_code || null;
+      const destination = route?.destination?.icao_code || route?.destination?.iata_code || null;
+
+      if (origin || destination) {
+        const origLon = Number(route?.origin?.lon);
+        const origLat = Number(route?.origin?.lat);
+        const destLon = Number(route?.destination?.lon);
+        const destLat = Number(route?.destination?.lat);
+
+        const payload = {
+          callsign,
+          origin,
+          destination,
+          originName: route?.origin?.name || null,
+          destinationName: route?.destination?.name || null,
+          originCoords:
+            Number.isFinite(origLon) && Number.isFinite(origLat) ? [origLon, origLat] : null,
+          destinationCoords:
+            Number.isFinite(destLon) && Number.isFinite(destLat) ? [destLon, destLat] : null
+        };
+        routeCache.set(callsign, payload);
+        return payload;
+      }
+    }
+  } catch {
+    // Fall through to OpenSky backup
+  }
+
+  // 2. Fallback lookup: OpenSky routes endpoint
+  try {
+    const osRes = await fetch(
+      `https://opensky-network.org/api/routes?callsign=${encodeURIComponent(callsign)}`,
+      { headers, signal: AbortSignal.timeout(3500) }
+    );
+    if (osRes.ok) {
+      const rData = await osRes.json();
+      if (Array.isArray(rData?.route) && rData.route.length >= 2) {
+        const payload = {
+          callsign,
+          origin: rData.route[0],
+          destination: rData.route[rData.route.length - 1],
+          originName: null,
+          destinationName: null,
+          originCoords: null,
+          destinationCoords: null
+        };
+        routeCache.set(callsign, payload);
+        return payload;
+      }
+    }
+  } catch {
+    // Ignore timeout/error
+  }
+
+  const empty = { callsign, origin: null, destination: null };
+  routeCache.set(callsign, empty);
+  return empty;
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store');
@@ -6,31 +81,16 @@ export default async function handler(req, res) {
     'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
-  // Optional single callsign route lookup via OpenSky metadata endpoint
   const routeCallsign = req.query?.routeCallsign
     ? String(req.query.routeCallsign).trim().toUpperCase()
     : '';
 
   if (routeCallsign) {
-    try {
-      const rRes = await fetch(
-        `https://opensky-network.org/api/routes?callsign=${encodeURIComponent(routeCallsign)}`,
-        { headers, signal: AbortSignal.timeout(3500) }
-      );
-      if (rRes.ok) {
-        const rData = await rRes.json();
-        if (Array.isArray(rData?.route) && rData.route.length >= 2) {
-          return res.status(200).json({
-            callsign: routeCallsign,
-            origin: rData.route[0],
-            destination: rData.route[rData.route.length - 1]
-          });
-        }
-      }
-    } catch {
-      // Ignore route lookup timeout/error
+    if (routeCallsign === 'FLT') {
+      return res.status(200).json({ origin: null, destination: null });
     }
-    return res.status(200).json({ origin: null, destination: null });
+    const routePayload = await lookupCallsignRoute(routeCallsign, headers);
+    return res.status(200).json(routePayload);
   }
 
   const rawLat = Number(req.query?.lat);

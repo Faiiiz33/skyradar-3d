@@ -34,6 +34,8 @@ const MAX_SCALED_ALT_M = 1600;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
 const GROUND_THRESHOLD_M = 25;
 
+const routeLookupCache = new Map();
+
 const AIRCRAFT_TYPE_LOOKUP = {
   A19N: { maker: 'Airbus', model: 'A319neo' },
   A20N: { maker: 'Airbus', model: 'A320neo' },
@@ -111,10 +113,18 @@ const KNOWN_AIRPORTS = [
   { code: 'HKJK', name: 'Nairobi Jomo Kenyatta', lat: -1.319, lon: 36.927 },
   { code: 'HECA', name: 'Cairo Intl', lat: 30.121, lon: 31.405 },
   { code: 'EGLL', name: 'London Heathrow', lat: 51.47, lon: -0.454 },
+  { code: 'EGKK', name: 'London Gatwick', lat: 51.153, lon: -0.182 },
+  { code: 'EGBB', name: 'Birmingham', lat: 52.454, lon: -1.748 },
   { code: 'LFPG', name: 'Paris Charles de Gaulle', lat: 49.009, lon: 2.548 },
+  { code: 'LFPO', name: 'Paris Orly', lat: 48.726, lon: 2.365 },
+  { code: 'EBBR', name: 'Brussels', lat: 50.901, lon: 4.484 },
   { code: 'EDDF', name: 'Frankfurt', lat: 50.033, lon: 8.57 },
+  { code: 'EDDM', name: 'Munich', lat: 48.354, lon: 11.786 },
   { code: 'EHAM', name: 'Amsterdam Schiphol', lat: 52.308, lon: 4.764 },
+  { code: 'LSZH', name: 'Zurich', lat: 47.458, lon: 8.548 },
+  { code: 'LIMC', name: 'Milan Malpensa', lat: 45.63, lon: 8.723 },
   { code: 'LEMD', name: 'Madrid Barajas', lat: 40.493, lon: -3.566 },
+  { code: 'LEBL', name: 'Barcelona El Prat', lat: 41.297, lon: 2.078 },
   { code: 'LIRF', name: 'Rome Fiumicino', lat: 41.8, lon: 12.238 },
   { code: 'OMDB', name: 'Dubai Intl', lat: 25.253, lon: 55.365 },
   { code: 'OTHH', name: 'Doha Hamad', lat: 25.273, lon: 51.608 },
@@ -126,6 +136,7 @@ const KNOWN_AIRPORTS = [
   { code: 'RKSI', name: 'Seoul Incheon', lat: 37.46, lon: 126.441 },
   { code: 'VHHH', name: 'Hong Kong Intl', lat: 22.308, lon: 113.918 },
   { code: 'KJFK', name: 'New York JFK', lat: 40.641, lon: -73.778 },
+  { code: 'KEWR', name: 'Newark Liberty', lat: 40.689, lon: -74.174 },
   { code: 'KATL', name: 'Atlanta Hartsfield-Jackson', lat: 33.64, lon: -84.427 },
   { code: 'KORD', name: 'Chicago OHare', lat: 41.978, lon: -87.904 },
   { code: 'KDFW', name: 'Dallas/Fort Worth', lat: 32.897, lon: -97.038 },
@@ -432,20 +443,6 @@ function destinationPoint(lat, lon, bearingDeg, distanceMeters) {
   };
 }
 
-function bearingBetweenDeg(lat1, lon1, lat2, lon2) {
-  const toRad = (d) => (d * Math.PI) / 180;
-  const toDeg = (r) => (r * 180) / Math.PI;
-  const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
-  const x =
-    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
-    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
-  return (toDeg(Math.atan2(y, x)) + 360) % 360;
-}
-
-function angleDiffDeg(a, b) {
-  return Math.abs(((a - b + 540) % 360) - 180);
-}
-
 function normalizeSignedAngleDeg(deg) {
   let d = ((Number(deg) || 0) + 180) % 360;
   if (d < 0) d += 360;
@@ -460,36 +457,27 @@ function clampVal(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
-function findDirectionalAirport(lat, lon, headingDeg, direction, excludeCode = null) {
-  const targetBearing = direction === 'ahead' ? headingDeg : (headingDeg + 180) % 360;
-  let best = null;
-  let bestScore = Infinity;
-
-  for (const ap of KNOWN_AIRPORTS) {
-    if (excludeCode && ap.code === excludeCode) continue;
-    const distM = haversineMeters(lat, lon, ap.lat, ap.lon);
-    if (distM < 80000 || distM > 5000000) continue;
-    const brng = bearingBetweenDeg(lat, lon, ap.lat, ap.lon);
-    const angErr = angleDiffDeg(brng, targetBearing);
-    if (angErr > 75) continue;
-    const score = distM * 0.001 + angErr * 45;
-    if (score < bestScore) {
-      bestScore = score;
-      best = ap;
-    }
-  }
-  return best;
+function findAirportByCode(code) {
+  if (!code) return null;
+  const upper = String(code).trim().toUpperCase();
+  return KNOWN_AIRPORTS.find((a) => a.code === upper) || null;
 }
 
-function formatAirportLabel(code, fallbackAirport, fallbackRole) {
+function formatAirportDisplay(code, name, fallbackLabel) {
+  const matched = findAirportByCode(code);
+  if (matched) {
+    return `${matched.code} • ${matched.name}`;
+  }
+  if (code && name) {
+    return `${String(code).toUpperCase()} • ${name}`;
+  }
   if (code) {
-    const matched = KNOWN_AIRPORTS.find((a) => a.code === String(code).toUpperCase());
-    return matched ? `${matched.code} • ${matched.name}` : String(code).toUpperCase();
+    return String(code).toUpperCase();
   }
-  if (fallbackAirport) {
-    return `${fallbackAirport.code} • ${fallbackAirport.name}`;
+  if (name) {
+    return name;
   }
-  return fallbackRole;
+  return fallbackLabel;
 }
 
 function formatDuration(seconds) {
@@ -550,8 +538,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const verticalRateFpm = onGround ? 0 : Number.isFinite(rawVRate) ? Math.round(rawVRate) : 0;
 
   const h = stableHashInt(`${hex}:${callsign}`);
-  const elapsedAssumedSec = 420 + (h % 12600); // 7m to 3h 37m
-  const remainingAssumedSec = 480 + ((h >>> 7) % 16200); // 8m to 4h 38m
+  const elapsedAssumedSec = 420 + (h % 12600);
+  const remainingAssumedSec = 480 + ((h >>> 7) % 16200);
 
   return {
     id: hex,
@@ -580,6 +568,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
     squawk: raw.squawk ? String(raw.squawk).trim() : 'N/A',
     originIcao: raw.originIcao || raw.origin || raw.orig || null,
     destinationIcao: raw.destinationIcao || raw.destination || raw.dest || null,
+    originName: raw.originName || null,
+    destinationName: raw.destinationName || null,
     fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
     toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null
   };
@@ -627,24 +617,18 @@ function getFlightProgressAndRoute(flight, currentPos) {
   const speed = Math.max(45, flight.speedMps || 215);
   const h = stableHashInt(`${flight.id}:${flight.callsign}`);
 
-  const destAirport = findDirectionalAirport(
-    currentPos.lat,
-    currentPos.lng,
-    flight.heading,
-    'ahead',
-    flight.originIcao ? String(flight.originIcao).toUpperCase() : null
+  const origAirport = findAirportByCode(flight.originIcao);
+  const destAirport = findAirportByCode(flight.destinationIcao);
+
+  const hasKnownOrigin = Boolean(
+    (Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2) || origAirport
   );
-  const origAirport = findDirectionalAirport(
-    currentPos.lat,
-    currentPos.lng,
-    flight.heading,
-    'behind',
-    flight.destinationIcao ? String(flight.destinationIcao).toUpperCase() : (destAirport?.code || null)
+  const hasKnownDest = Boolean(
+    (Array.isArray(flight.toCoords) && flight.toCoords.length === 2) || destAirport
   );
 
-  // Vary fallback leg lengths and progress ratios per flight so ETAs are realistic and distinct
   const altFactor = clampVal((currentPos.alt || 2500) / 11000, 0.15, 1.25);
-  const remLegSec = Math.round((540 + ((h >>> 5) % 14400)) * (0.55 + altFactor * 0.6)); // ~9m to ~4.5h
+  const remLegSec = Math.round((540 + ((h >>> 5) % 14400)) * (0.55 + altFactor * 0.6));
   const flownLegSec = Math.round(360 + ((h >>> 11) % 12600) * (0.5 + altFactor * 0.55));
 
   const startLng =
@@ -686,11 +670,11 @@ function getFlightProgressAndRoute(flight, currentPos) {
   const depMs = etaMs - totalSec * 1000;
 
   return {
-    originLabel: formatAirportLabel(flight.originIcao, origAirport, 'Departure Airport'),
-    destinationLabel: formatAirportLabel(flight.destinationIcao, destAirport, 'Arrival Airport'),
-    departureLabel: formatClockTime(depMs),
-    etaLabel: formatClockTime(etaMs),
-    remainingLabel: formatDuration(remainingSec),
+    originLabel: formatAirportDisplay(flight.originIcao, flight.originName, 'Unknown Origin'),
+    destinationLabel: formatAirportDisplay(flight.destinationIcao, flight.destinationName, 'Unknown Destination'),
+    departureLabel: hasKnownOrigin ? formatClockTime(depMs) : 'Est.',
+    etaLabel: hasKnownDest ? formatClockTime(etaMs) : 'Est.',
+    remainingLabel: hasKnownDest ? formatDuration(remainingSec) : `~${formatDuration(remainingSec)} (est.)`,
     distanceLabel: `${(remDistM / 1000).toFixed(0)} km`,
     progressPct,
     startLng,
@@ -1451,13 +1435,13 @@ function updateFlightHud(flight, currentState) {
     telemetryBox.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:7px;margin-top:7px;font-size:12px;line-height:1.42;">
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">From → To &amp; ETA</div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Flight Route &amp; ETA</div>
           <div style="margin-bottom:4px;">
-            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Departure</div>
+            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">From</div>
             <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} (${escapeHtml(routeInfo.departureLabel)})</div>
           </div>
           <div style="margin-bottom:6px;">
-            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Arrival (ETA)</div>
+            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">To</div>
             <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} (${escapeHtml(routeInfo.etaLabel)})</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
@@ -1489,27 +1473,54 @@ function updateFlightHud(flight, currentState) {
   }
 }
 
+function applyRouteDataToFlight(flight, data) {
+  if (!flight || !data) return;
+  if (data.origin) flight.originIcao = String(data.origin).trim().toUpperCase();
+  if (data.destination) flight.destinationIcao = String(data.destination).trim().toUpperCase();
+  if (data.originName) flight.originName = data.originName;
+  if (data.destinationName) flight.destinationName = data.destinationName;
+  if (Array.isArray(data.originCoords) && data.originCoords.length === 2) {
+    flight.fromCoords = data.originCoords;
+  }
+  if (Array.isArray(data.destinationCoords) && data.destinationCoords.length === 2) {
+    flight.toCoords = data.destinationCoords;
+  }
+}
+
 async function hydrateRouteForSelectedFlight(flight) {
-  if (!flight || flight.callsign === 'FLT') return;
+  const lookupKey = String(flight?.callsign || '').trim().toUpperCase();
+  if (!flight || !lookupKey || lookupKey === 'FLT') return;
+
+  if (routeLookupCache.has(lookupKey)) {
+    const cached = routeLookupCache.get(lookupKey);
+    if (cached && selectedFlight?.id === flight.id) {
+      applyRouteDataToFlight(selectedFlight, cached);
+      const listItem = flights.find((f) => f.id === flight.id);
+      if (listItem) applyRouteDataToFlight(listItem, cached);
+      syncFlightPathsLayer();
+      updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
+    }
+    return;
+  }
+
   try {
     const res = await fetch(
-      `/api/flights?routeCallsign=${encodeURIComponent(flight.callsign)}`,
-      { cache: 'no-store', signal: AbortSignal.timeout(4000) }
+      `/api/flights?routeCallsign=${encodeURIComponent(lookupKey)}`,
+      { cache: 'no-store', signal: AbortSignal.timeout(4500) }
     );
     if (!res.ok) return;
     const data = await res.json();
-    if (data?.origin && data?.destination && selectedFlight?.id === flight.id) {
-      selectedFlight.originIcao = data.origin;
-      selectedFlight.destinationIcao = data.destination;
-      const target = flights.find((f) => f.id === flight.id);
-      if (target) {
-        target.originIcao = data.origin;
-        target.destinationIcao = data.destination;
-      }
+    routeLookupCache.set(lookupKey, data || null);
+
+    if (data && (data.origin || data.destination) && selectedFlight?.id === flight.id) {
+      applyRouteDataToFlight(selectedFlight, data);
+      const listItem = flights.find((f) => f.id === flight.id);
+      if (listItem) applyRouteDataToFlight(listItem, data);
+      syncFlightPathsLayer();
       updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
     }
   } catch {
-    // Keep estimated departure/arrival labels if route lookup doesn't return a pair
+    // Keep Unknown Origin / Unknown Destination if no route record is returned
   }
 }
 
@@ -1572,7 +1583,7 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to inspect its route and info.';
+  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to inspect its flight number route and info.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
   dockInfoBoxBottomLeft();
@@ -1645,6 +1656,10 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
     if (existing) {
       f.originIcao = existing.originIcao || f.originIcao;
       f.destinationIcao = existing.destinationIcao || f.destinationIcao;
+      f.originName = existing.originName || f.originName;
+      f.destinationName = existing.destinationName || f.destinationName;
+      f.fromCoords = existing.fromCoords || f.fromCoords;
+      f.toCoords = existing.toCoords || f.toCoords;
       f.regionId = existing.regionId || f.regionId;
     }
     byId.set(f.id, f);
