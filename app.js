@@ -14,15 +14,15 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Camera mode presets
-// 'tail' = A350 tail chase, 'free' = unlocked user orbit/pan, 'underbody' = low belly-to-ground view
-const TAIL_CAM_DISTANCE_M = 1100;
-const TAIL_CAM_ALT_OFFSET_M = 195;
-const TAIL_CAM_PITCH_DEG = 72;
+// True tail-mounted camera offsets (close to tail fin, looking forward along nose)
+const TAIL_MOUNT_DIST_M = 34;
+const TAIL_MOUNT_ALT_OFFSET_M = 10;
+const TAIL_MOUNT_PITCH_DEG = 82;
 
-const UNDERBODY_CAM_DISTANCE_M = 420;
-const UNDERBODY_CAM_ALT_DROP_M = 95;
-const UNDERBODY_CAM_PITCH_DEG = 32;
+// Underbody view looking down past belly toward ground
+const UNDERBODY_DIST_M = 45;
+const UNDERBODY_ALT_DROP_M = 18;
+const UNDERBODY_PITCH_DEG = 22;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -35,8 +35,40 @@ const EARTH_RADIUS_M = 6371000;
 const MIN_SCALED_ALT_M = 60;
 const MAX_SCALED_ALT_M = 1600;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
-// Visual vertical exaggeration so climb/descent is clearly felt in the 3D camera
-const VERTICAL_MOTION_EXAGGERATION = 18;
+
+// Common reference airports for fallback route/airport identification
+const KNOWN_AIRPORTS = [
+  { code: 'DNAA', name: 'Abuja Nnamdi Azikiwe', lat: 9.007, lon: 7.263 },
+  { code: 'DNMM', name: 'Lagos Murtala Muhammed', lat: 6.577, lon: 3.321 },
+  { code: 'DGAA', name: 'Accra Kotoka', lat: 5.605, lon: -0.167 },
+  { code: 'FAOR', name: 'Johannesburg O.R. Tambo', lat: -26.139, lon: 28.246 },
+  { code: 'HKJK', name: 'Nairobi Jomo Kenyatta', lat: -1.319, lon: 36.927 },
+  { code: 'HECA', name: 'Cairo Intl', lat: 30.121, lon: 31.405 },
+  { code: 'EGLL', name: 'London Heathrow', lat: 51.47, lon: -0.454 },
+  { code: 'LFPG', name: 'Paris Charles de Gaulle', lat: 49.009, lon: 2.548 },
+  { code: 'EDDF', name: 'Frankfurt', lat: 50.033, lon: 8.57 },
+  { code: 'EHAM', name: 'Amsterdam Schiphol', lat: 52.308, lon: 4.764 },
+  { code: 'LEMD', name: 'Madrid Barajas', lat: 40.493, lon: -3.566 },
+  { code: 'LIRF', name: 'Rome Fiumicino', lat: 41.8, lon: 12.238 },
+  { code: 'OMDB', name: 'Dubai Intl', lat: 25.253, lon: 55.365 },
+  { code: 'OTHH', name: 'Doha Hamad', lat: 25.273, lon: 51.608 },
+  { code: 'VIDP', name: 'Delhi Indira Gandhi', lat: 28.556, lon: 77.1 },
+  { code: 'VABB', name: 'Mumbai Chhatrapati Shivaji', lat: 19.089, lon: 72.865 },
+  { code: 'WSSS', name: 'Singapore Changi', lat: 1.359, lon: 103.989 },
+  { code: 'VTBS', name: 'Bangkok Suvarnabhumi', lat: 13.69, lon: 100.75 },
+  { code: 'RJTT', name: 'Tokyo Haneda', lat: 35.549, lon: 139.78 },
+  { code: 'RKSI', name: 'Seoul Incheon', lat: 37.46, lon: 126.441 },
+  { code: 'VHHH', name: 'Hong Kong Intl', lat: 22.308, lon: 113.918 },
+  { code: 'KJFK', name: 'New York JFK', lat: 40.641, lon: -73.778 },
+  { code: 'KATL', name: 'Atlanta Hartsfield-Jackson', lat: 33.64, lon: -84.427 },
+  { code: 'KORD', name: 'Chicago OHare', lat: 41.978, lon: -87.904 },
+  { code: 'KDFW', name: 'Dallas/Fort Worth', lat: 32.897, lon: -97.038 },
+  { code: 'KLAX', name: 'Los Angeles Intl', lat: 33.942, lon: -118.408 },
+  { code: 'KSFO', name: 'San Francisco Intl', lat: 37.619, lon: -122.375 },
+  { code: 'CYYZ', name: 'Toronto Pearson', lat: 43.677, lon: -79.631 },
+  { code: 'MMMX', name: 'Mexico City Benito Juarez', lat: 19.436, lon: -99.072 },
+  { code: 'SBGR', name: 'Sao Paulo Guarulhos', lat: -23.435, lon: -46.473 }
+];
 
 const REGIONS = [
   {
@@ -324,6 +356,31 @@ function destinationPoint(lat, lon, bearingDeg, distanceMeters) {
   };
 }
 
+function findNearestAirport(lat, lon) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const ap of KNOWN_AIRPORTS) {
+    const d = haversineMeters(lat, lon, ap.lat, ap.lon);
+    if (d < bestDist) {
+      bestDist = d;
+      best = ap;
+    }
+  }
+  return best && bestDist <= 450000 ? best : null;
+}
+
+function formatAirportLabel(code, fallbackLat, fallbackLon, fallbackRole) {
+  if (code) {
+    const matched = KNOWN_AIRPORTS.find((a) => a.code === String(code).toUpperCase());
+    return matched ? `${matched.code} • ${matched.name}` : String(code).toUpperCase();
+  }
+  if (Number.isFinite(fallbackLat) && Number.isFinite(fallbackLon)) {
+    const near = findNearestAirport(fallbackLat, fallbackLon);
+    if (near) return `${near.code} • ${near.name}`;
+  }
+  return fallbackRole;
+}
+
 function formatDuration(seconds) {
   if (!Number.isFinite(seconds) || seconds <= 0) return 'N/A';
   const totalMins = Math.round(seconds / 60);
@@ -374,18 +431,14 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const typeCode = raw.t ? String(raw.t).trim() : 'A350';
 
   const rawVRate = Number(raw.baro_rate ?? raw.geom_rate ?? raw.verticalRateFpm ?? 0);
+  const verticalRateFpm = Number.isFinite(rawVRate) ? Math.round(rawVRate) : 0;
+
   let hash = 0;
   for (let i = 0; i < hex.length; i++) {
     hash = (hash * 31 + hex.charCodeAt(i)) % 100000;
   }
   const elapsedAssumedSec = 900 + (hash % 5400);
   const remainingAssumedSec = 900 + ((hash * 7) % 5400);
-
-  // If live vertical rate is 0/missing, give a deterministic gentle climb/descent rate so altitude change is observable
-  const fallbackVRate = ((hash % 2 === 0 ? 1 : -1) * (950 + (hash % 850)));
-  const verticalRateFpm = Number.isFinite(rawVRate) && Math.abs(rawVRate) >= 100
-    ? Math.round(rawVRate)
-    : fallbackVRate;
 
   return {
     id: hex,
@@ -409,8 +462,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
     heading: Number.isFinite(heading) ? ((Math.round(heading) % 360) + 360) % 360 : 0,
     verticalRateFpm,
     squawk: raw.squawk ? String(raw.squawk).trim() : 'N/A',
-    originIcao: raw.originIcao || null,
-    destinationIcao: raw.destinationIcao || null,
+    originIcao: raw.originIcao || raw.origin || raw.orig || null,
+    destinationIcao: raw.destinationIcao || raw.destination || raw.dest || null,
     fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
     toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null
   };
@@ -433,20 +486,13 @@ function computeFlightState(flight) {
         );
 
   const baseAlt = flight.baseAltMeters ?? flight.alt ?? 3000;
-  const vRateMps = (flight.verticalRateFpm || 0) * FEET_TO_METERS / 60;
-  // Smoothly oscillate vertical direction every ~25s if climbing/descending over a long window so it never hits ground/ceiling
-  const cycle = Math.sin(wallNow / 14000 + (flight.id.charCodeAt(0) || 1));
-  const effectiveVRateMps = vRateMps * (Math.abs(cycle) > 0.25 ? Math.sign(cycle) : Math.sign(vRateMps || 1));
-  const liveAlt = Math.max(
-    150,
-    Math.min(13000, Math.round(baseAlt + effectiveVRateMps * elapsedSec * VERTICAL_MOTION_EXAGGERATION))
-  );
+  const vRateMps = ((flight.verticalRateFpm || 0) * FEET_TO_METERS) / 60;
+  const liveAlt = Math.max(50, Math.min(13500, Math.round(baseAlt + vRateMps * elapsedSec)));
 
   return {
     lng: pos.lng,
     lat: pos.lat,
-    alt: liveAlt,
-    effectiveVRateFpm: Math.round((effectiveVRateMps * 60) / FEET_TO_METERS)
+    alt: liveAlt
   };
 }
 
@@ -468,8 +514,10 @@ function getFlightProgressAndRoute(flight, currentPos) {
 
     let pct = 50;
     let depMs = flight.departureMs || nowMs - 1800000;
+    const origLat = Array.isArray(flight.fromCoords) ? flight.fromCoords[1] : currentPos.lat;
+    const origLng = Array.isArray(flight.fromCoords) ? flight.fromCoords[0] : currentPos.lng;
+
     if (Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2) {
-      const [origLng, origLat] = flight.fromCoords;
       const totalDistM = Math.max(distToDestM + 1, haversineMeters(origLat, origLng, destLat, destLng));
       const flownM = Math.max(0, Math.min(totalDistM, totalDistM - distToDestM));
       pct = Math.round((flownM / totalDistM) * 100);
@@ -478,8 +526,8 @@ function getFlightProgressAndRoute(flight, currentPos) {
     }
 
     return {
-      originLabel: flight.originIcao || 'ORIGIN',
-      destinationLabel: flight.destinationIcao || 'DEST',
+      originLabel: formatAirportLabel(flight.originIcao, origLat, origLng, 'Origin Airport'),
+      destinationLabel: formatAirportLabel(flight.destinationIcao, destLat, destLng, 'Destination Airport'),
       departureLabel: formatClockTime(depMs),
       etaLabel: formatClockTime(etaMs),
       remainingLabel: formatDuration(remainingSec),
@@ -499,10 +547,11 @@ function getFlightProgressAndRoute(flight, currentPos) {
 
   const horizonSec = 900;
   const projected = destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * horizonSec);
+  const backPt = destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * 1200);
 
   return {
-    originLabel: flight.originIcao || 'DEPARTED',
-    destinationLabel: flight.destinationIcao || 'ARRIVAL',
+    originLabel: formatAirportLabel(flight.originIcao, backPt.lat, backPt.lng, 'Departure Airport'),
+    destinationLabel: formatAirportLabel(flight.destinationIcao, projected.lat, projected.lng, 'Arrival Airport'),
     departureLabel: formatClockTime(depMs),
     etaLabel: formatClockTime(etaMs),
     remainingLabel: formatDuration(remainingSec),
@@ -743,7 +792,7 @@ function dockInfoBoxBottomLeft() {
 map.on('dragstart', () => {
   if (selectedFlight && cameraMode !== 'free') {
     cameraMode = 'free';
-    updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
+    syncCameraModeButtons();
   }
 });
 
@@ -861,11 +910,10 @@ const plane3DLayer = {
       const compassYawRad = THREE.MathUtils.degToRad(
         -(selectedFlight.heading + MODEL_NOSE_OFFSET_DEG)
       );
-      // Subtle nose-up/nose-down pitch reflecting climb/descent
       const climbPitchRad = THREE.MathUtils.clamp(
-        ((liveState.effectiveVRateFpm || 0) / 2500) * 0.14,
-        -0.18,
-        0.18
+        ((selectedFlight.verticalRateFpm || 0) / 3000) * 0.12,
+        -0.16,
+        0.16
       );
 
       const rotX = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(1, 0, 0), Math.PI / 2 + climbPitchRad);
@@ -980,8 +1028,62 @@ function ensureTopRightRegionDropdown() {
   updateTopRightStatus();
 }
 
-function camBtnStyle(active) {
-  return `padding:3px 7px;border-radius:5px;border:1px solid ${active ? '#38bdf8' : 'rgba(148,163,184,0.3)'};background:${active ? '#0284c7' : 'rgba(30,41,59,0.9)'};color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;`;
+function setCamMode(mode) {
+  cameraMode = mode;
+  syncCameraModeButtons();
+  if (selectedFlight && mode !== 'free') {
+    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), false);
+    map.triggerRepaint();
+  }
+}
+
+function syncCameraModeButtons() {
+  const buttons = [
+    { id: 'cam-mode-tail', mode: 'tail' },
+    { id: 'cam-mode-free', mode: 'free' },
+    { id: 'cam-mode-under', mode: 'underbody' }
+  ];
+  buttons.forEach(({ id, mode }) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    const active = cameraMode === mode;
+    btn.style.border = `1px solid ${active ? '#38bdf8' : 'rgba(148,163,184,0.3)'}`;
+    btn.style.background = active ? '#0284c7' : 'rgba(30,41,59,0.9)';
+  });
+}
+
+function ensurePersistentCameraBar(parentEl) {
+  let bar = document.getElementById('cam-mode-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'cam-mode-bar';
+    bar.style.cssText =
+      'padding:6px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.78);border:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:4px;';
+    bar.innerHTML = `
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">Cam</span>
+      <div style="display:flex;gap:4px;">
+        <button id="cam-mode-tail" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
+        <button id="cam-mode-free" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
+        <button id="cam-mode-under" type="button" style="padding:3px 7px;border-radius:5px;color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
+      </div>
+    `;
+    bar.querySelector('#cam-mode-tail').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setCamMode('tail');
+    });
+    bar.querySelector('#cam-mode-free').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setCamMode('free');
+    });
+    bar.querySelector('#cam-mode-under').addEventListener('click', (e) => {
+      e.stopPropagation();
+      setCamMode('underbody');
+    });
+  }
+  if (parentEl && bar.parentElement !== parentEl) {
+    parentEl.appendChild(bar);
+  }
+  syncCameraModeButtons();
 }
 
 function updateFlightHud(flight, currentState) {
@@ -990,8 +1092,8 @@ function updateFlightHud(flight, currentState) {
 
   const scaledAlt = getScaledModelAltitudeMeters(currentState);
   const realAltFt = Math.round(currentState.alt / FEET_TO_METERS);
-  const vRate = currentState.effectiveVRateFpm ?? flight.verticalRateFpm ?? 0;
-  const vRateLabel = vRate > 0 ? `+${vRate} fpm (Climb)` : vRate < 0 ? `${vRate} fpm (Descend)` : '0 fpm (Level)';
+  const vRate = flight.verticalRateFpm || 0;
+  const vRateLabel = vRate > 0 ? `+${vRate} fpm` : vRate < 0 ? `${vRate} fpm` : '0 fpm';
   const routeInfo = getFlightProgressAndRoute(flight, currentState);
 
   const callsignEl = document.getElementById('flight-callsign');
@@ -1004,29 +1106,28 @@ function updateFlightHud(flight, currentState) {
   }
 
   if (detailsEl) {
-    detailsEl.innerHTML = `
-      <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;font-size:12px;line-height:1.45;">
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">Camera View</div>
-          <div style="display:flex;flex-wrap:wrap;gap:4px;">
-            <button id="cam-mode-tail" type="button" style="${camBtnStyle(cameraMode === 'tail')}">Tail Cam</button>
-            <button id="cam-mode-free" type="button" style="${camBtnStyle(cameraMode === 'free')}">Free Orbit</button>
-            <button id="cam-mode-under" type="button" style="${camBtnStyle(cameraMode === 'underbody')}">Underbody</button>
-          </div>
-        </div>
+    const hudParent = detailsEl.parentElement || detailsEl;
+    ensurePersistentCameraBar(hudParent);
 
+    let telemetryBox = document.getElementById('flight-telemetry-body');
+    if (!telemetryBox) {
+      telemetryBox = document.createElement('div');
+      telemetryBox.id = 'flight-telemetry-body';
+      detailsEl.innerHTML = '';
+      detailsEl.appendChild(telemetryBox);
+    }
+
+    telemetryBox.innerHTML = `
+      <div style="display:flex;flex-direction:column;gap:7px;margin-top:7px;font-size:12px;line-height:1.42;">
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">From (Dep) → To (Arr) &amp; ETA</div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
-            <div>
-              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">From Airport</div>
-              <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} • ${escapeHtml(routeInfo.departureLabel)}</div>
-            </div>
-            <div style="color:#38bdf8;font-weight:700;">→</div>
-            <div style="text-align:right;">
-              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">To Airport (ETA)</div>
-              <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} • ${escapeHtml(routeInfo.etaLabel)}</div>
-            </div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">From → To &amp; ETA</div>
+          <div style="margin-bottom:4px;">
+            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Departure</div>
+            <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} (${escapeHtml(routeInfo.departureLabel)})</div>
+          </div>
+          <div style="margin-bottom:6px;">
+            <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Arrival (ETA)</div>
+            <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} (${escapeHtml(routeInfo.etaLabel)})</div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <div style="flex:1;height:6px;border-radius:999px;background:rgba(51,65,85,0.9);overflow:hidden;">
@@ -1034,37 +1135,17 @@ function updateFlightHud(flight, currentState) {
             </div>
             <span style="font-weight:700;color:#38bdf8;min-width:36px;text-align:right;">${routeInfo.progressPct}%</span>
           </div>
-          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">ETA in: ${escapeHtml(routeInfo.remainingLabel)} • Est. Dist: ${escapeHtml(routeInfo.distanceLabel)}</div>
+          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">ETA in: ${escapeHtml(routeInfo.remainingLabel)} • Dist: ${escapeHtml(routeInfo.distanceLabel)}</div>
         </div>
 
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Aircraft &amp; Telemetry</div>
           <div><b>ICAO:</b> ${escapeHtml(flight.hex)} &nbsp;|&nbsp; <b>Type:</b> ${escapeHtml(flight.aircraftType)} &nbsp;|&nbsp; <b>Squawk:</b> ${escapeHtml(flight.squawk)}</div>
-          <div><b>Alt:</b> ${currentState.alt}m (${realAltFt} ft) • <b>3D Alt:</b> ${scaledAlt}m</div>
+          <div><b>Alt:</b> ${currentState.alt}m (${realAltFt} ft) • <b>3D:</b> ${scaledAlt}m</div>
           <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${flight.speedKnots} kt • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
     `;
-
-    document.getElementById('cam-mode-tail')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      cameraMode = 'tail';
-      if (selectedFlight) updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), false);
-      updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
-    });
-
-    document.getElementById('cam-mode-free')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      cameraMode = 'free';
-      updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
-    });
-
-    document.getElementById('cam-mode-under')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      cameraMode = 'underbody';
-      if (selectedFlight) updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), false);
-      updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
-    });
   }
 
   if (atcBtn) {
@@ -1112,18 +1193,18 @@ function updateAircraftCamera(flight, liveState, smoothLerp = true) {
     let bearingDeg = flight.heading;
 
     if (cameraMode === 'underbody') {
-      // Slightly forward/side offset looking back & down toward the underside and ground below
-      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_CAM_DISTANCE_M);
+      // Positioned slightly forward/under the aircraft looking back & down at belly + ground below
+      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_DIST_M);
       camLatLng = fwdPt;
-      camAltMeters = Math.max(25, scaledAlt - UNDERBODY_CAM_ALT_DROP_M);
-      pitchDeg = UNDERBODY_CAM_PITCH_DEG;
+      camAltMeters = Math.max(20, scaledAlt - UNDERBODY_ALT_DROP_M);
+      pitchDeg = UNDERBODY_PITCH_DEG;
       bearingDeg = (flight.heading + 180) % 360;
     } else {
-      // A350 tail cam behind and above aircraft
+      // Mounted right at the tail looking forward along the aircraft's heading
       const backBearingDeg = (flight.heading + 180) % 360;
-      camLatLng = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_CAM_DISTANCE_M);
-      camAltMeters = scaledAlt + TAIL_CAM_ALT_OFFSET_M;
-      pitchDeg = TAIL_CAM_PITCH_DEG;
+      camLatLng = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_MOUNT_DIST_M);
+      camAltMeters = scaledAlt + TAIL_MOUNT_ALT_OFFSET_M;
+      pitchDeg = TAIL_MOUNT_PITCH_DEG;
       bearingDeg = flight.heading;
     }
 
@@ -1134,7 +1215,7 @@ function updateAircraftCamera(flight, liveState, smoothLerp = true) {
 
     const cam = map.getFreeCameraOptions();
     if (smoothLerp && cam.position) {
-      const alpha = 0.16;
+      const alpha = 0.25;
       cam.position = new mapboxgl.MercatorCoordinate(
         cam.position.x + (targetCamPos.x - cam.position.x) * alpha,
         cam.position.y + (targetCamPos.y - cam.position.y) * alpha,
@@ -1149,10 +1230,10 @@ function updateAircraftCamera(flight, liveState, smoothLerp = true) {
   } catch {
     map.easeTo({
       center: [liveState.lng, liveState.lat],
-      zoom: cameraMode === 'underbody' ? 13.0 : 12.2,
-      pitch: cameraMode === 'underbody' ? UNDERBODY_CAM_PITCH_DEG : TAIL_CAM_PITCH_DEG,
+      zoom: cameraMode === 'underbody' ? 14.2 : 14.5,
+      pitch: cameraMode === 'underbody' ? UNDERBODY_PITCH_DEG : TAIL_MOUNT_PITCH_DEG,
       bearing: flight.heading,
-      duration: 250
+      duration: 200
     });
   }
 }
@@ -1179,6 +1260,7 @@ function selectFlight(flight) {
 function clearSelectedFlight() {
   selectedFlight = null;
   cameraMode = 'tail';
+  document.getElementById('cam-mode-bar')?.remove();
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
 
