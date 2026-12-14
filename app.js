@@ -14,16 +14,13 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Tail cam: mounted behind tail fin looking ahead along flight path
-const TAIL_BACK_DIST_M = 48;
-const TAIL_ALT_LIFT_M = 12;
-const TAIL_LOOKAHEAD_M = 160;
+// Camera presets
+const TAIL_ZOOM = 15.2;
+const TAIL_PITCH = 72;
 
-// Underbody cam: low/offset beneath aircraft looking up/back at belly + ground below
-const UNDERBODY_SIDE_OFFSET_M = 22;
-const UNDERBODY_FWD_OFFSET_M = 18;
-const UNDERBODY_ALT_DROP_M = 28;
-const UNDERBODY_ZOOM = 15.0;
+const UNDERBODY_ZOOM = 15.8;
+const UNDERBODY_PITCH = 32;
+const UNDERBODY_SIDE_ANGLE_DEG = 125;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -36,6 +33,75 @@ const EARTH_RADIUS_M = 6371000;
 const MAX_SCALED_ALT_M = 1600;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
 const GROUND_THRESHOLD_M = 25;
+
+const AIRCRAFT_TYPE_LOOKUP = {
+  A19N: { maker: 'Airbus', model: 'A319neo' },
+  A20N: { maker: 'Airbus', model: 'A320neo' },
+  A21N: { maker: 'Airbus', model: 'A321neo' },
+  A318: { maker: 'Airbus', model: 'A318' },
+  A319: { maker: 'Airbus', model: 'A319' },
+  A320: { maker: 'Airbus', model: 'A320' },
+  A321: { maker: 'Airbus', model: 'A321' },
+  A332: { maker: 'Airbus', model: 'A330-200' },
+  A333: { maker: 'Airbus', model: 'A330-300' },
+  A338: { maker: 'Airbus', model: 'A330-800neo' },
+  A339: { maker: 'Airbus', model: 'A330-900neo' },
+  A343: { maker: 'Airbus', model: 'A340-300' },
+  A346: { maker: 'Airbus', model: 'A340-600' },
+  A359: { maker: 'Airbus', model: 'A350-900' },
+  A35K: { maker: 'Airbus', model: 'A350-1000' },
+  A388: { maker: 'Airbus', model: 'A380-800' },
+  BCS1: { maker: 'Airbus', model: 'A220-100' },
+  BCS3: { maker: 'Airbus', model: 'A220-300' },
+  B37M: { maker: 'Boeing', model: '737 MAX 7' },
+  B38M: { maker: 'Boeing', model: '737 MAX 8' },
+  B39M: { maker: 'Boeing', model: '737 MAX 9' },
+  B3XM: { maker: 'Boeing', model: '737 MAX 10' },
+  B737: { maker: 'Boeing', model: '737-700' },
+  B738: { maker: 'Boeing', model: '737-800' },
+  B739: { maker: 'Boeing', model: '737-900' },
+  B744: { maker: 'Boeing', model: '747-400' },
+  B748: { maker: 'Boeing', model: '747-8' },
+  B752: { maker: 'Boeing', model: '757-200' },
+  B763: { maker: 'Boeing', model: '767-300' },
+  B772: { maker: 'Boeing', model: '777-200' },
+  B773: { maker: 'Boeing', model: '777-300' },
+  B77L: { maker: 'Boeing', model: '777-200LR / 777F' },
+  B77W: { maker: 'Boeing', model: '777-300ER' },
+  B788: { maker: 'Boeing', model: '787-8 Dreamliner' },
+  B789: { maker: 'Boeing', model: '787-9 Dreamliner' },
+  B78X: { maker: 'Boeing', model: '787-10 Dreamliner' },
+  E170: { maker: 'Embraer', model: 'E170' },
+  E75L: { maker: 'Embraer', model: 'E175' },
+  E190: { maker: 'Embraer', model: 'E190' },
+  E195: { maker: 'Embraer', model: 'E195' },
+  E290: { maker: 'Embraer', model: 'E190-E2' },
+  E295: { maker: 'Embraer', model: 'E195-E2' },
+  CRJ9: { maker: 'Bombardier', model: 'CRJ-900' },
+  AT76: { maker: 'ATR', model: 'ATR 72-600' }
+};
+
+function resolveAircraftDetails(typeCode, rawDesc = '') {
+  const code = String(typeCode || 'N/A').trim().toUpperCase();
+  const known = AIRCRAFT_TYPE_LOOKUP[code];
+  if (known) {
+    return {
+      code,
+      maker: known.maker,
+      model: known.model
+    };
+  }
+
+  let maker = 'Unknown Maker';
+  if (code.startsWith('A') || code.startsWith('BCS')) maker = 'Airbus';
+  else if (code.startsWith('B')) maker = 'Boeing';
+  else if (code.startsWith('E')) maker = 'Embraer';
+  else if (code.startsWith('AT')) maker = 'ATR';
+  else if (code.startsWith('CRJ')) maker = 'Bombardier';
+
+  const model = rawDesc ? String(rawDesc).trim() : code || 'N/A';
+  return { code, maker, model };
+}
 
 const KNOWN_AIRPORTS = [
   { code: 'DNAA', name: 'Abuja Nnamdi Azikiwe', lat: 9.007, lon: 7.263 },
@@ -323,6 +389,16 @@ const REGIONS = [
   }
 ];
 
+function stableHashInt(str) {
+  let hash = 2166136261;
+  const s = String(str || 'FLT');
+  for (let i = 0; i < s.length; i++) {
+    hash ^= s.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
 function haversineMeters(lat1, lon1, lat2, lon2) {
   const toRad = (d) => (d * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
@@ -367,11 +443,23 @@ function bearingBetweenDeg(lat1, lon1, lat2, lon2) {
 }
 
 function angleDiffDeg(a, b) {
-  const diff = Math.abs(((a - b + 540) % 360) - 180);
-  return diff;
+  return Math.abs(((a - b + 540) % 360) - 180);
 }
 
-// Picks a distinct airport aligned with the flight direction rather than always returning the nearest one
+function normalizeSignedAngleDeg(deg) {
+  let d = ((Number(deg) || 0) + 180) % 360;
+  if (d < 0) d += 360;
+  return Math.round(d - 180);
+}
+
+function normalizeBearingDeg(deg) {
+  return Math.round((((Number(deg) || 0) % 360) + 360) % 360);
+}
+
+function clampVal(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
 function findDirectionalAirport(lat, lon, headingDeg, direction, excludeCode = null) {
   const targetBearing = direction === 'ahead' ? headingDeg : (headingDeg + 180) % 360;
   let best = null;
@@ -380,7 +468,7 @@ function findDirectionalAirport(lat, lon, headingDeg, direction, excludeCode = n
   for (const ap of KNOWN_AIRPORTS) {
     if (excludeCode && ap.code === excludeCode) continue;
     const distM = haversineMeters(lat, lon, ap.lat, ap.lon);
-    if (distM < 80000 || distM > 4500000) continue;
+    if (distM < 80000 || distM > 5000000) continue;
     const brng = bearingBetweenDeg(lat, lon, ap.lat, ap.lon);
     const angErr = angleDiffDeg(brng, targetBearing);
     if (angErr > 75) continue;
@@ -452,27 +540,28 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const heading = Number(raw.heading ?? raw.true_track ?? raw.track ?? raw.nav_heading ?? 0);
   const rawCallsign = raw.callsign ?? raw.flight ?? raw.hex ?? raw.icao24 ?? 'FLT';
   const callsign = String(rawCallsign).trim() || 'FLT';
-  const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim();
-  const reg = raw.r ? String(raw.r).trim() : '';
-  const typeCode = raw.t ? String(raw.t).trim() : 'A350';
+  const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim().toUpperCase();
+  const reg = raw.r ? String(raw.r).trim().toUpperCase() : 'N/A';
+  const typeCode = raw.t ? String(raw.t).trim().toUpperCase() : 'A359';
+  const rawDesc = raw.desc ? String(raw.desc).trim() : '';
+  const details = resolveAircraftDetails(typeCode, rawDesc);
 
   const rawVRate = Number(raw.baro_rate ?? raw.geom_rate ?? raw.verticalRateFpm ?? 0);
   const verticalRateFpm = onGround ? 0 : Number.isFinite(rawVRate) ? Math.round(rawVRate) : 0;
 
-  let hash = 0;
-  for (let i = 0; i < hex.length; i++) {
-    hash = (hash * 31 + hex.charCodeAt(i)) % 100000;
-  }
-  const elapsedAssumedSec = 900 + (hash % 5400);
-  const remainingAssumedSec = 900 + ((hash * 7) % 5400);
+  const h = stableHashInt(`${hex}:${callsign}`);
+  const elapsedAssumedSec = 420 + (h % 12600); // 7m to 3h 37m
+  const remainingAssumedSec = 480 + ((h >>> 7) % 16200); // 8m to 4h 38m
 
   return {
     id: hex,
     hex,
     callsign,
-    reg: reg || 'ADS-B',
-    aircraftType: typeCode,
-    airline: reg ? `Reg ${reg} • ${typeCode}` : `Live ADS-B • ${typeCode}`,
+    reg,
+    aircraftType: details.code,
+    maker: details.maker,
+    model: details.model,
+    airline: reg !== 'N/A' ? `Reg ${reg} • ${details.model}` : `${details.maker} ${details.model}`,
     regionId,
     lng,
     lat,
@@ -535,7 +624,8 @@ function getScaledModelAltitudeMeters(stateOrFlight) {
 
 function getFlightProgressAndRoute(flight, currentPos) {
   const nowMs = Date.now();
-  const speed = Math.max(30, flight.speedMps || 210);
+  const speed = Math.max(45, flight.speedMps || 215);
+  const h = stableHashInt(`${flight.id}:${flight.callsign}`);
 
   const destAirport = findDirectionalAirport(
     currentPos.lat,
@@ -552,62 +642,48 @@ function getFlightProgressAndRoute(flight, currentPos) {
     flight.destinationIcao ? String(flight.destinationIcao).toUpperCase() : (destAirport?.code || null)
   );
 
-  if (Array.isArray(flight.toCoords) && flight.toCoords.length === 2) {
-    const [destLng, destLat] = flight.toCoords;
-    const distToDestM = haversineMeters(currentPos.lat, currentPos.lng, destLat, destLng);
-    const remainingSec = distToDestM / speed;
-    const etaMs = nowMs + remainingSec * 1000;
+  // Vary fallback leg lengths and progress ratios per flight so ETAs are realistic and distinct
+  const altFactor = clampVal((currentPos.alt || 2500) / 11000, 0.15, 1.25);
+  const remLegSec = Math.round((540 + ((h >>> 5) % 14400)) * (0.55 + altFactor * 0.6)); // ~9m to ~4.5h
+  const flownLegSec = Math.round(360 + ((h >>> 11) % 12600) * (0.5 + altFactor * 0.55));
 
-    let pct = 50;
-    let depMs = flight.departureMs || nowMs - 1800000;
-    let startLng;
-    let startLat;
+  const startLng =
+    Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2
+      ? flight.fromCoords[0]
+      : origAirport
+        ? origAirport.lon
+        : destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * flownLegSec).lng;
 
-    if (Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2) {
-      [startLng, startLat] = flight.fromCoords;
-      const totalDistM = Math.max(distToDestM + 1, haversineMeters(startLat, startLng, destLat, destLng));
-      const flownM = Math.max(0, Math.min(totalDistM, totalDistM - distToDestM));
-      pct = Math.round((flownM / totalDistM) * 100);
-      const totalSec = totalDistM / speed;
-      depMs = etaMs - totalSec * 1000;
-    } else if (origAirport) {
-      startLng = origAirport.lon;
-      startLat = origAirport.lat;
-    } else {
-      const backPt = destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * 1500);
-      startLng = backPt.lng;
-      startLat = backPt.lat;
-    }
+  const startLat =
+    Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2
+      ? flight.fromCoords[1]
+      : origAirport
+        ? origAirport.lat
+        : destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * flownLegSec).lat;
 
-    return {
-      originLabel: formatAirportLabel(flight.originIcao, origAirport, 'Origin Airport'),
-      destinationLabel: formatAirportLabel(flight.destinationIcao, destAirport, 'Destination Airport'),
-      departureLabel: formatClockTime(depMs),
-      etaLabel: formatClockTime(etaMs),
-      remainingLabel: formatDuration(remainingSec),
-      distanceLabel: `${(distToDestM / 1000).toFixed(0)} km`,
-      progressPct: Math.max(1, Math.min(99, pct)),
-      startLng,
-      startLat,
-      targetLng: destLng,
-      targetLat: destLat
-    };
-  }
+  const targetLng =
+    Array.isArray(flight.toCoords) && flight.toCoords.length === 2
+      ? flight.toCoords[0]
+      : destAirport
+        ? destAirport.lon
+        : destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * remLegSec).lng;
 
-  const depMs = flight.departureMs || nowMs - 2400000;
-  const etaMs = flight.etaMs || nowMs + 1800000;
-  const spanMs = Math.max(60000, etaMs - depMs);
-  const elapsedMs = Math.max(0, Math.min(spanMs, nowMs - depMs));
-  const progressPct = Math.max(1, Math.min(99, Math.round((elapsedMs / spanMs) * 100)));
-  const remainingSec = Math.max(0, (etaMs - nowMs) / 1000);
+  const targetLat =
+    Array.isArray(flight.toCoords) && flight.toCoords.length === 2
+      ? flight.toCoords[1]
+      : destAirport
+        ? destAirport.lat
+        : destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * remLegSec).lat;
 
-  const horizonSec = 1500;
-  const projected = destAirport
-    ? { lng: destAirport.lon, lat: destAirport.lat }
-    : destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * horizonSec);
-  const backPt = origAirport
-    ? { lng: origAirport.lon, lat: origAirport.lat }
-    : destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * horizonSec);
+  const flownDistM = haversineMeters(startLat, startLng, currentPos.lat, currentPos.lng);
+  const remDistM = haversineMeters(currentPos.lat, currentPos.lng, targetLat, targetLng);
+  const totalDistM = Math.max(1, flownDistM + remDistM);
+  const progressPct = Math.max(4, Math.min(96, Math.round((flownDistM / totalDistM) * 100)));
+
+  const remainingSec = Math.max(60, remDistM / speed);
+  const totalSec = Math.max(remainingSec + 120, totalDistM / speed);
+  const etaMs = nowMs + remainingSec * 1000;
+  const depMs = etaMs - totalSec * 1000;
 
   return {
     originLabel: formatAirportLabel(flight.originIcao, origAirport, 'Departure Airport'),
@@ -615,12 +691,12 @@ function getFlightProgressAndRoute(flight, currentPos) {
     departureLabel: formatClockTime(depMs),
     etaLabel: formatClockTime(etaMs),
     remainingLabel: formatDuration(remainingSec),
-    distanceLabel: `${((speed * remainingSec) / 1000).toFixed(0)} km`,
+    distanceLabel: `${(remDistM / 1000).toFixed(0)} km`,
     progressPct,
-    startLng: backPt.lng,
-    startLat: backPt.lat,
-    targetLng: projected.lng,
-    targetLat: projected.lat
+    startLng,
+    startLat,
+    targetLng,
+    targetLat
   };
 }
 
@@ -628,10 +704,24 @@ let flights = [];
 const activeRegionIds = new Set();
 let customPoints = [];
 let selectedFlight = null;
+let show3DModel = false;
 // 'tail' | 'free' | 'underbody'
 let cameraMode = 'tail';
-// Offset from selected aircraft when in 'free' mode so camera follows while keeping user's angle/zoom
-let freeCamOffset = null;
+
+// Tail cam relative offsets around aircraft heading/preset
+const tailOffsets = {
+  zoomDelta: 0,
+  dirDeltaDeg: 0,
+  angleDeltaDeg: 0
+};
+
+// Free cam explicit state (follows plane center while preserving user's zoom/bearing/pitch)
+const freeCamState = {
+  zoom: 15.0,
+  bearing: 0,
+  pitch: 55
+};
+
 let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
@@ -697,22 +787,21 @@ function createPlaneSilhouetteImageData(size = 64) {
 }
 
 function buildFlightsGeoJSON() {
-  const features = flights
-    .filter((f) => !selectedFlight || f.id !== selectedFlight.id)
-    .map((f) => ({
-      type: 'Feature',
-      properties: {
-        id: f.id,
-        callsign: f.callsign,
-        heading: f.heading,
-        altFt: Math.round(f.alt / FEET_TO_METERS),
-        speedKt: f.speedKnots
-      },
-      geometry: {
-        type: 'Point',
-        coordinates: [f.lng, f.lat]
-      }
-    }));
+  const features = flights.map((f) => ({
+    type: 'Feature',
+    properties: {
+      id: f.id,
+      callsign: f.callsign,
+      heading: f.heading,
+      altFt: Math.round(f.alt / FEET_TO_METERS),
+      speedKt: f.speedKnots,
+      selected: selectedFlight && selectedFlight.id === f.id ? 1 : 0
+    },
+    geometry: {
+      type: 'Point',
+      coordinates: [f.lng, f.lat]
+    }
+  }));
 
   return {
     type: 'FeatureCollection',
@@ -728,59 +817,57 @@ function syncPlaneSymbolLayer() {
   }
 }
 
-function buildRouteFeature(flight) {
-  if (!flight) return null;
+function buildArcCoords(p1, p2, steps = 16) {
+  const coords = [];
+  const midLng = (p1[0] + p2[0]) / 2;
+  const midLat = (p1[1] + p2[1]) / 2;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const arcLift = Math.sin(t * Math.PI) * 0.35;
+    const inv = 1 - t;
+    coords.push([
+      inv * inv * p1[0] + 2 * inv * t * midLng + t * t * p2[0],
+      inv * inv * p1[1] + 2 * inv * t * midLat + t * t * p2[1] + arcLift
+    ]);
+  }
+  return coords;
+}
 
-  const currentPos = computeFlightState(flight);
-  const routeInfo = getFlightProgressAndRoute(flight, currentPos);
+function buildRouteGeoJSON(activeFlight) {
+  if (!activeFlight) {
+    return {
+      type: 'FeatureCollection',
+      features: []
+    };
+  }
+
+  const currentPos = computeFlightState(activeFlight);
+  const routeInfo = getFlightProgressAndRoute(activeFlight, currentPos);
 
   const start = [routeInfo.startLng, routeInfo.startLat];
   const current = [currentPos.lng, currentPos.lat];
   const end = [routeInfo.targetLng, routeInfo.targetLat];
 
-  const coords = [];
-  const steps = 16;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const midLng = (start[0] + current[0]) / 2;
-    const midLat = (start[1] + current[1]) / 2;
-    const arcLift = Math.sin(t * Math.PI) * 0.45;
-    const inv = 1 - t;
-    coords.push([
-      inv * inv * start[0] + 2 * inv * t * midLng + t * t * current[0],
-      inv * inv * start[1] + 2 * inv * t * midLat + t * t * current[1] + arcLift
-    ]);
-  }
-
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const midLng = (current[0] + end[0]) / 2;
-    const midLat = (current[1] + end[1]) / 2;
-    const arcLift = Math.sin(t * Math.PI) * 0.45;
-    const inv = 1 - t;
-    coords.push([
-      inv * inv * current[0] + 2 * inv * t * midLng + t * t * end[0],
-      inv * inv * current[1] + 2 * inv * t * midLat + t * t * end[1] + arcLift
-    ]);
-  }
-
-  return {
-    type: 'Feature',
-    properties: {
-      id: flight.id
-    },
-    geometry: {
-      type: 'LineString',
-      coordinates: coords
-    }
-  };
-}
-
-function buildRouteGeoJSON(activeFlight) {
-  const feature = buildRouteFeature(activeFlight);
   return {
     type: 'FeatureCollection',
-    features: feature ? [feature] : []
+    features: [
+      {
+        type: 'Feature',
+        properties: { id: activeFlight.id, segment: 'covered' },
+        geometry: {
+          type: 'LineString',
+          coordinates: buildArcCoords(start, current, 16)
+        }
+      },
+      {
+        type: 'Feature',
+        properties: { id: activeFlight.id, segment: 'remaining' },
+        geometry: {
+          type: 'LineString',
+          coordinates: buildArcCoords(current, end, 16)
+        }
+      }
+    ]
   };
 }
 
@@ -840,22 +927,106 @@ function dockInfoBoxBottomLeft() {
   }
 }
 
-function captureFreeCamOffset(flightState) {
-  if (!selectedFlight || !flightState) return;
-  const c = map.getCenter();
-  freeCamOffset = {
-    dLng: c.lng - flightState.lng,
-    dLat: c.lat - flightState.lat,
-    zoom: map.getZoom(),
-    pitch: map.getPitch(),
-    bearing: map.getBearing()
+function getEffectiveCameraValues(flight) {
+  const heading = Number(flight?.heading ?? 0);
+  if (cameraMode === 'free') {
+    return {
+      zoom: clampVal(freeCamState.zoom, 11, 18.5),
+      bearing: normalizeBearingDeg(freeCamState.bearing),
+      pitch: clampVal(freeCamState.pitch, 0, 82)
+    };
+  }
+  if (cameraMode === 'underbody') {
+    return {
+      zoom: UNDERBODY_ZOOM,
+      bearing: normalizeBearingDeg(heading + UNDERBODY_SIDE_ANGLE_DEG),
+      pitch: UNDERBODY_PITCH
+    };
+  }
+  return {
+    zoom: clampVal(TAIL_ZOOM + tailOffsets.zoomDelta, 11, 18.5),
+    bearing: normalizeBearingDeg(heading + tailOffsets.dirDeltaDeg),
+    pitch: clampVal(TAIL_PITCH + tailOffsets.angleDeltaDeg, 0, 82)
   };
 }
 
-// Keep free cam mode active on drag/zoom and update the relative offset around the plane
+function syncCameraSliderUI() {
+  const panel = document.getElementById('cam-sliders-panel');
+  if (!panel) return;
+
+  const supportsSliders = show3DModel && (cameraMode === 'tail' || cameraMode === 'free');
+  panel.style.display = supportsSliders ? 'flex' : 'none';
+  if (!supportsSliders) return;
+
+  const hInput = document.getElementById('cam-height-slider');
+  const dInput = document.getElementById('cam-dir-slider');
+  const aInput = document.getElementById('cam-angle-slider');
+  const hVal = document.getElementById('cam-height-val');
+  const dVal = document.getElementById('cam-dir-val');
+  const aVal = document.getElementById('cam-angle-val');
+
+  if (cameraMode === 'tail') {
+    if (hInput) {
+      hInput.min = '-3.0';
+      hInput.max = '2.5';
+      hInput.step = '0.1';
+      hInput.value = String(tailOffsets.zoomDelta.toFixed(1));
+    }
+    if (dInput) {
+      dInput.min = '-180';
+      dInput.max = '180';
+      dInput.step = '1';
+      dInput.value = String(tailOffsets.dirDeltaDeg);
+    }
+    if (aInput) {
+      aInput.min = '-55';
+      aInput.max = '10';
+      aInput.step = '1';
+      aInput.value = String(tailOffsets.angleDeltaDeg);
+    }
+    if (hVal) {
+      const sign = tailOffsets.zoomDelta > 0 ? '+' : '';
+      hVal.textContent = `${sign}${tailOffsets.zoomDelta.toFixed(1)}z`;
+    }
+    if (dVal) {
+      const sign = tailOffsets.dirDeltaDeg > 0 ? '+' : '';
+      dVal.textContent = `${sign}${tailOffsets.dirDeltaDeg}°`;
+    }
+    if (aVal) {
+      const sign = tailOffsets.angleDeltaDeg > 0 ? '+' : '';
+      aVal.textContent = `${sign}${tailOffsets.angleDeltaDeg}°`;
+    }
+  } else if (cameraMode === 'free') {
+    if (hInput) {
+      hInput.min = '11.5';
+      hInput.max = '18.0';
+      hInput.step = '0.1';
+      hInput.value = String(freeCamState.zoom.toFixed(1));
+    }
+    if (dInput) {
+      dInput.min = '0';
+      dInput.max = '360';
+      dInput.step = '1';
+      dInput.value = String(freeCamState.bearing);
+    }
+    if (aInput) {
+      aInput.min = '0';
+      aInput.max = '80';
+      aInput.step = '1';
+      aInput.value = String(freeCamState.pitch);
+    }
+    if (hVal) hVal.textContent = `z${freeCamState.zoom.toFixed(1)}`;
+    if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
+    if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
+  }
+}
+
 map.on('moveend', () => {
-  if (!isProgrammaticCameraMove && selectedFlight && cameraMode === 'free') {
-    captureFreeCamOffset(computeFlightState(selectedFlight));
+  if (!isProgrammaticCameraMove && selectedFlight && show3DModel && cameraMode === 'free') {
+    freeCamState.zoom = Number(map.getZoom().toFixed(2));
+    freeCamState.bearing = normalizeBearingDeg(map.getBearing());
+    freeCamState.pitch = Math.round(map.getPitch());
+    syncCameraSliderUI();
   }
 });
 
@@ -942,7 +1113,7 @@ const plane3DLayer = {
       this.planeMesh = null;
       loadAirplaneModel(this.scene, (mesh) => {
         this.planeMesh = mesh;
-        if (selectedFlight) map.triggerRepaint();
+        if (selectedFlight && show3DModel) map.triggerRepaint();
       });
 
       this.renderer = new THREE.WebGLRenderer({
@@ -959,7 +1130,7 @@ const plane3DLayer = {
     }
   },
   render(gl, matrix) {
-    if (!selectedFlight || !this.planeMesh || !this.renderer) return;
+    if (!selectedFlight || !show3DModel || !this.planeMesh || !this.renderer) return;
 
     try {
       const liveState = computeFlightState(selectedFlight);
@@ -1091,6 +1262,19 @@ function ensureTopRightRegionDropdown() {
 }
 
 function syncCameraModeButtons() {
+  const toggle3dBtn = document.getElementById('toggle-3d-btn');
+  if (toggle3dBtn) {
+    toggle3dBtn.textContent = show3DModel ? '3D: ON' : '3D: OFF';
+    toggle3dBtn.style.border = show3DModel ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)';
+    toggle3dBtn.style.background = show3DModel ? '#0284c7' : '#1e293b';
+    toggle3dBtn.style.color = '#f8fafc';
+  }
+
+  const modeRow = document.getElementById('cam-mode-row');
+  if (modeRow) {
+    modeRow.style.display = show3DModel ? 'flex' : 'none';
+  }
+
   document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
     const active = btn.getAttribute('data-cam-mode') === cameraMode;
     btn.style.border = active ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.3)';
@@ -1099,40 +1283,130 @@ function syncCameraModeButtons() {
   });
 }
 
+function handleCameraSliderChange(e) {
+  const input = e.target instanceof HTMLInputElement ? e.target : null;
+  if (!input || !selectedFlight || !show3DModel) return;
+
+  const val = Number(input.value);
+  if (!Number.isFinite(val)) return;
+
+  if (cameraMode === 'tail') {
+    if (input.id === 'cam-height-slider') tailOffsets.zoomDelta = Number(val.toFixed(1));
+    if (input.id === 'cam-dir-slider') tailOffsets.dirDeltaDeg = normalizeSignedAngleDeg(val);
+    if (input.id === 'cam-angle-slider') tailOffsets.angleDeltaDeg = Math.round(val);
+  } else if (cameraMode === 'free') {
+    if (input.id === 'cam-height-slider') freeCamState.zoom = Number(val.toFixed(1));
+    if (input.id === 'cam-dir-slider') freeCamState.bearing = normalizeBearingDeg(val);
+    if (input.id === 'cam-angle-slider') freeCamState.pitch = Math.round(val);
+  }
+
+  syncCameraSliderUI();
+  updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+}
+
+document.addEventListener('input', handleCameraSliderChange);
+
 document.addEventListener('click', (e) => {
-  const target = e.target instanceof Element ? e.target.closest('[data-cam-mode]') : null;
-  if (!target) return;
+  const target = e.target instanceof Element ? e.target.closest('#toggle-3d-btn, [data-cam-mode], #cam-reset-btn') : null;
+  if (!target || !selectedFlight) return;
+
+  if (target.id === 'toggle-3d-btn') {
+    show3DModel = !show3DModel;
+    if (show3DModel) {
+      cameraMode = 'tail';
+      tailOffsets.zoomDelta = 0;
+      tailOffsets.dirDeltaDeg = 0;
+      tailOffsets.angleDeltaDeg = 0;
+      updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+    }
+    syncCameraModeButtons();
+    syncCameraSliderUI();
+    map.triggerRepaint();
+    return;
+  }
+
+  if (target.id === 'cam-reset-btn') {
+    if (cameraMode === 'tail') {
+      tailOffsets.zoomDelta = 0;
+      tailOffsets.dirDeltaDeg = 0;
+      tailOffsets.angleDeltaDeg = 0;
+    } else if (cameraMode === 'free') {
+      freeCamState.zoom = TAIL_ZOOM;
+      freeCamState.bearing = normalizeBearingDeg(selectedFlight.heading);
+      freeCamState.pitch = 55;
+    }
+    syncCameraSliderUI();
+    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+    return;
+  }
+
   const mode = target.getAttribute('data-cam-mode');
-  if (!mode || !selectedFlight) return;
-  const liveState = computeFlightState(selectedFlight);
+  if (!mode || !show3DModel) return;
+
   cameraMode = mode;
   if (mode === 'free') {
-    captureFreeCamOffset(liveState);
+    freeCamState.zoom = clampVal(Number(map.getZoom().toFixed(1)) || 15.0, 11.5, 18.0);
+    freeCamState.bearing = normalizeBearingDeg(map.getBearing());
+    freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 80);
   }
   syncCameraModeButtons();
-  updateAircraftCamera(selectedFlight, liveState, true);
+  syncCameraSliderUI();
+  updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
 });
 
 function ensurePersistentCameraBar(parentEl) {
-  let bar = document.getElementById('cam-mode-bar');
-  if (!bar) {
-    bar = document.createElement('div');
-    bar.id = 'cam-mode-bar';
-    bar.style.cssText =
-      'padding:6px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.25);display:flex;align-items:center;justify-content:space-between;gap:4px;pointer-events:auto;';
-    bar.innerHTML = `
-      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">Cam</span>
-      <div style="display:flex;gap:4px;">
-        <button data-cam-mode="tail" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
-        <button data-cam-mode="free" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
-        <button data-cam-mode="underbody" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
+  let wrapper = document.getElementById('cam-controls-wrapper');
+  if (!wrapper) {
+    wrapper = document.createElement('div');
+    wrapper.id = 'cam-controls-wrapper';
+    wrapper.style.cssText =
+      'padding:7px 8px;margin-top:6px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.25);display:flex;flex-direction:column;gap:7px;pointer-events:auto;';
+
+    wrapper.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+        <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#38bdf8;font-weight:700;">3D View</span>
+        <button id="toggle-3d-btn" type="button" style="padding:3px 8px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">3D: OFF</button>
+      </div>
+
+      <div id="cam-mode-row" style="display:none;align-items:center;justify-content:space-between;gap:4px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
+        <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.05em;color:#94a3b8;font-weight:700;">Cam</span>
+        <div style="display:flex;gap:4px;">
+          <button data-cam-mode="tail" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Tail</button>
+          <button data-cam-mode="free" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Free</button>
+          <button data-cam-mode="underbody" type="button" style="padding:3px 7px;border-radius:5px;font-size:10px;font-weight:700;cursor:pointer;">Underbody</button>
+        </div>
+      </div>
+
+      <div id="cam-sliders-panel" style="display:none;flex-direction:column;gap:5px;padding-top:4px;border-top:1px solid rgba(148,163,184,0.16);">
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+          <label for="cam-height-slider">Height</label>
+          <span id="cam-height-val" style="color:#38bdf8;font-weight:700;">0.0z</span>
+        </div>
+        <input id="cam-height-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
+
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+          <label for="cam-dir-slider">Direction</label>
+          <span id="cam-dir-val" style="color:#38bdf8;font-weight:700;">0°</span>
+        </div>
+        <input id="cam-dir-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
+
+        <div style="display:flex;align-items:center;justify-content:space-between;font-size:10px;color:#cbd5e1;">
+          <label for="cam-angle-slider">Angle</label>
+          <span id="cam-angle-val" style="color:#38bdf8;font-weight:700;">0°</span>
+        </div>
+        <input id="cam-angle-slider" type="range" style="width:100%;accent-color:#38bdf8;cursor:pointer;height:4px;" />
+
+        <div style="display:flex;justify-content:flex-end;margin-top:1px;">
+          <button id="cam-reset-btn" type="button" style="padding:2px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;">Reset Cam</button>
+        </div>
       </div>
     `;
   }
-  if (parentEl && bar.parentElement !== parentEl) {
-    parentEl.appendChild(bar);
+  if (parentEl && wrapper.parentElement !== parentEl) {
+    parentEl.appendChild(wrapper);
   }
   syncCameraModeButtons();
+  syncCameraSliderUI();
 }
 
 function updateFlightHud(flight, currentState) {
@@ -1143,8 +1417,15 @@ function updateFlightHud(flight, currentState) {
   const realAltFt = Math.round(currentState.alt / FEET_TO_METERS);
   const vRate = flight.verticalRateFpm || 0;
   const vRateLabel =
-    scaledAlt <= 0 ? 'On Ground / Landing' : vRate > 0 ? `+${vRate} fpm` : vRate < 0 ? `${vRate} fpm` : '0 fpm';
+    currentState.alt <= GROUND_THRESHOLD_M
+      ? 'On Ground / Landing'
+      : vRate > 0
+        ? `+${vRate} fpm`
+        : vRate < 0
+          ? `${vRate} fpm`
+          : '0 fpm';
   const routeInfo = getFlightProgressAndRoute(flight, currentState);
+  const acDetails = resolveAircraftDetails(flight.aircraftType, flight.model);
 
   const callsignEl = document.getElementById('flight-callsign');
   const detailsEl = document.getElementById('flight-details');
@@ -1152,7 +1433,7 @@ function updateFlightHud(flight, currentState) {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) {
-    callsignEl.textContent = `${flight.callsign} • ${flight.airline}`;
+    callsignEl.textContent = `${flight.callsign} • ${acDetails.maker} ${acDetails.model}`;
   }
 
   if (detailsEl) {
@@ -1189,9 +1470,10 @@ function updateFlightHud(flight, currentState) {
         </div>
 
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Aircraft &amp; Telemetry</div>
-          <div><b>ICAO:</b> ${escapeHtml(flight.hex)} &nbsp;|&nbsp; <b>Type:</b> ${escapeHtml(flight.aircraftType)} &nbsp;|&nbsp; <b>Squawk:</b> ${escapeHtml(flight.squawk)}</div>
-          <div><b>Alt:</b> ${currentState.alt}m (${realAltFt} ft) • <b>3D:</b> ${scaledAlt}m</div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Aircraft &amp; Telemetry</div>
+          <div><b>Maker:</b> ${escapeHtml(acDetails.maker)} &nbsp;|&nbsp; <b>Model:</b> ${escapeHtml(acDetails.model)}</div>
+          <div><b>Type:</b> ${escapeHtml(acDetails.code)} &nbsp;|&nbsp; <b>Reg:</b> ${escapeHtml(flight.reg)} &nbsp;|&nbsp; <b>ICAO:</b> ${escapeHtml(flight.hex)}</div>
+          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${currentState.alt}m (${realAltFt} ft)${show3DModel ? ` • <b>3D:</b> ${scaledAlt}m` : ''}</div>
           <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${flight.speedKnots} kt • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
@@ -1232,59 +1514,21 @@ async function hydrateRouteForSelectedFlight(flight) {
 }
 
 function updateAircraftCamera(flight, liveState, force = false) {
-  if (!flight) return;
+  if (!flight || !show3DModel) return;
 
   const now = performance.now();
   if (!force && now - lastCamUpdateMs < 50) return;
   lastCamUpdateMs = now;
 
-  const scaledAlt = getScaledModelAltitudeMeters(liveState);
+  const camVals = getEffectiveCameraValues(flight);
 
   isProgrammaticCameraMove = true;
   try {
-    if (cameraMode === 'free') {
-      if (!freeCamOffset) captureFreeCamOffset(liveState);
-      if (freeCamOffset) {
-        map.jumpTo({
-          center: [liveState.lng + freeCamOffset.dLng, liveState.lat + freeCamOffset.dLat],
-          zoom: freeCamOffset.zoom,
-          pitch: freeCamOffset.pitch,
-          bearing: freeCamOffset.bearing
-        });
-      }
-      return;
-    }
-
-    if (cameraMode === 'underbody') {
-      // Place camera below & to the right/front of the aircraft looking up & across at the belly + ground
-      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_FWD_OFFSET_M);
-      const sidePt = destinationPoint(fwdPt.lat, fwdPt.lng, (flight.heading + 90) % 360, UNDERBODY_SIDE_OFFSET_M);
-      const camAlt = Math.max(12, scaledAlt - UNDERBODY_ALT_DROP_M);
-
-      const cam = map.getFreeCameraOptions();
-      cam.position = mapboxgl.MercatorCoordinate.fromLngLat([sidePt.lng, sidePt.lat], camAlt);
-      cam.lookAtPoint([liveState.lng, liveState.lat, scaledAlt + 3]);
-      map.setFreeCameraOptions(cam);
-    } else {
-      // Tail cam: mounted behind tail fin looking forward along flight track
-      const backBearingDeg = (flight.heading + 180) % 360;
-      const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_BACK_DIST_M);
-      const lookPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, TAIL_LOOKAHEAD_M);
-      const camAlt = scaledAlt + TAIL_ALT_LIFT_M;
-
-      const cam = map.getFreeCameraOptions();
-      cam.position = mapboxgl.MercatorCoordinate.fromLngLat([tailPt.lng, tailPt.lat], camAlt);
-      cam.lookAtPoint([lookPt.lng, lookPt.lat, scaledAlt]);
-      map.setFreeCameraOptions(cam);
-    }
-  } catch {
-    const backBearingDeg = (flight.heading + 180) % 360;
-    const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_BACK_DIST_M);
     map.jumpTo({
-      center: [tailPt.lng, tailPt.lat],
-      zoom: cameraMode === 'underbody' ? UNDERBODY_ZOOM : 15.0,
-      pitch: 78,
-      bearing: flight.heading
+      center: [liveState.lng, liveState.lat],
+      zoom: camVals.zoom,
+      pitch: camVals.pitch,
+      bearing: camVals.bearing
     });
   } finally {
     queueMicrotask(() => {
@@ -1302,21 +1546,23 @@ function selectFlight(flight) {
     lat: liveState.lat,
     alt: liveState.alt
   };
+  show3DModel = false;
   cameraMode = 'tail';
-  freeCamOffset = null;
+  tailOffsets.zoomDelta = 0;
+  tailOffsets.dirDeltaDeg = 0;
+  tailOffsets.angleDeltaDeg = 0;
 
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, liveState);
   hydrateRouteForSelectedFlight(selectedFlight);
-  updateAircraftCamera(selectedFlight, liveState, true);
 }
 
 function clearSelectedFlight() {
   selectedFlight = null;
+  show3DModel = false;
   cameraMode = 'tail';
-  freeCamOffset = null;
-  document.getElementById('cam-mode-bar')?.remove();
+  document.getElementById('cam-controls-wrapper')?.remove();
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
 
@@ -1326,7 +1572,7 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to spawn its 3D model.';
+  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to inspect its route and info.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
   dockInfoBoxBottomLeft();
@@ -1369,7 +1615,9 @@ function stepLiveMotion(nowMs) {
       alt: state.alt
     };
 
-    updateAircraftCamera(selectedFlight, state, false);
+    if (show3DModel) {
+      updateAircraftCamera(selectedFlight, state, false);
+    }
 
     if (nowMs - lastHudTickMs > 1000) {
       lastHudTickMs = nowMs;
@@ -1542,11 +1790,12 @@ map.on('style.load', () => {
     });
   }
 
-  if (!map.getLayer('flight-paths-layer')) {
+  if (!map.getLayer('flight-path-covered-layer')) {
     map.addLayer({
-      id: 'flight-paths-layer',
+      id: 'flight-path-covered-layer',
       type: 'line',
       source: 'flight-paths-source',
+      filter: ['==', ['get', 'segment'], 'covered'],
       layout: {
         'line-cap': 'round',
         'line-join': 'round'
@@ -1554,8 +1803,26 @@ map.on('style.load', () => {
       paint: {
         'line-color': '#38bdf8',
         'line-width': 4,
-        'line-opacity': 0.95,
-        'line-dasharray': [2, 2]
+        'line-opacity': 0.96
+      }
+    });
+  }
+
+  if (!map.getLayer('flight-path-remaining-layer')) {
+    map.addLayer({
+      id: 'flight-path-remaining-layer',
+      type: 'line',
+      source: 'flight-paths-source',
+      filter: ['==', ['get', 'segment'], 'remaining'],
+      layout: {
+        'line-cap': 'round',
+        'line-join': 'round'
+      },
+      paint: {
+        'line-color': '#7dd3fc',
+        'line-width': 3.5,
+        'line-opacity': 0.85,
+        'line-dasharray': [2.5, 2.5]
       }
     });
   }
