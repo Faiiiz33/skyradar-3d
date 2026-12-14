@@ -116,8 +116,9 @@ const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
 
-// Ground threshold (~<= 25m / ~80ft)
+// Ground threshold (~<= 25m / ~80ft) and 3D render elevation cap
 const GROUND_THRESHOLD_M = 25;
+const MAX_3D_ALTITUDE_M = 5000;
 
 const routeLookupCache = new Map();
 const modelTemplateCache = new Map();
@@ -624,11 +625,11 @@ function computeFlightState(flight) {
   return { lng: pos.lng, lat: pos.lat, alt: liveAlt };
 }
 
-// 3D model elevation equals the plane's altitude (0m when on ground / landing)
+// 3D model elevation capped at 5000m (0m when on ground / landing)
 function getScaledModelAltitudeMeters(stateOrFlight) {
   const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
   if (stateOrFlight?.onGround || realAlt <= GROUND_THRESHOLD_M) return 0;
-  return Math.round(realAlt);
+  return Math.min(MAX_3D_ALTITUDE_M, Math.round(realAlt));
 }
 
 function getFlightProgressAndRoute(flight, currentPos) {
@@ -921,7 +922,7 @@ function dockInfoBoxBottomLeft() {
 function getEffectiveCameraValues(flight) {
   const heading = Number(flight?.heading ?? 0);
   const altMeters = Math.max(0, Number(flight?.alt ?? 0));
-  const altFactor = clampVal(altMeters / 12000, 0, 1);
+  const altFactor = clampVal(altMeters / MAX_3D_ALTITUDE_M, 0, 1);
   const dynamicTailZoom = TAIL_ZOOM - altFactor * 0.9;
   const dynamicTailPitch = Math.min(TAIL_PITCH, 64) - altFactor * 10;
 
