@@ -123,7 +123,13 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   };
 }
 
-function getLiveFlightPosition(flight, nowMs = performance.now()) {
+function getLiveFlightPosition() {
+  const wallNow = Date.now();
+  const elapsedSec = Math.max(0, Math.min(120, (wallNow - (this?.lastUpdateMs ?? wallNow)) / 1000));
+  return { lng: this?.lng, lat: this?.lat, elapsedSec };
+}
+
+function computeFlightPosition(flight) {
   const wallNow = Date.now();
   const elapsedSec = Math.max(0, Math.min(120, (wallNow - (flight.lastUpdateMs || wallNow)) / 1000));
   const speed = Number.isFinite(flight.speedMps) ? flight.speedMps : 210;
@@ -136,7 +142,12 @@ function getLiveFlightPosition(flight, nowMs = performance.now()) {
     };
   }
 
-  const moved = destinationPoint(flight.baseLat ?? flight.lat, flight.baseLng ?? flight.lng, flight.heading, distMoved);
+  const moved = destinationPoint(
+    flight.baseLat ?? flight.lat,
+    flight.baseLng ?? flight.lng,
+    flight.heading,
+    distMoved
+  );
   return {
     lng: moved.lng,
     lat: moved.lat
@@ -150,7 +161,6 @@ function getScaledModelAltitudeMeters(flight) {
 }
 
 function getFlightEtaInfo(flight, currentPos) {
-  // If an explicit destination coordinate is provided, compute actual distance & ETA
   if (Array.isArray(flight.toCoords) && flight.toCoords.length === 2) {
     const [destLng, destLat] = flight.toCoords;
     const distMeters = haversineMeters(currentPos.lat, currentPos.lng, destLat, destLng);
@@ -163,9 +173,8 @@ function getFlightEtaInfo(flight, currentPos) {
     };
   }
 
-  // Otherwise project a 15-minute vector line along current heading & ground speed
   const speed = Math.max(30, flight.speedMps || 210);
-  const horizonSec = 900; // 15 min forward vector
+  const horizonSec = 900;
   const projDistM = speed * horizonSec;
   const projected = destinationPoint(currentPos.lat, currentPos.lng, flight.heading, projDistM);
 
@@ -200,7 +209,7 @@ function updateMarkerVisibility(activeId) {
 function buildRouteFeature(flight) {
   if (!flight) return null;
 
-  const currentPos = getLiveFlightPosition(flight);
+  const currentPos = computeFlightPosition(flight);
   const etaInfo = getFlightEtaInfo(flight, currentPos);
 
   const start =
@@ -233,7 +242,6 @@ function buildRouteFeature(flight) {
     coords.push(current);
   }
 
-  // Forward trajectory / route line
   const fwdSteps = 16;
   for (let i = 1; i <= fwdSteps; i++) {
     const t = i / fwdSteps;
@@ -387,7 +395,7 @@ const plane3DLayer = {
     if (!selectedFlight || !this.planeMesh || !this.renderer) return;
 
     try {
-      const livePos = getLiveFlightPosition(selectedFlight);
+      const livePos = computeFlightPosition(selectedFlight);
       const scaledAlt = getScaledModelAltitudeMeters(selectedFlight);
       const mercator = mapboxgl.MercatorCoordinate.fromLngLat(
         [livePos.lng, livePos.lat],
@@ -451,7 +459,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
 
   try {
-    const livePos = getLiveFlightPosition(flight);
+    const livePos = computeFlightPosition(flight);
     const scaledAlt = getScaledModelAltitudeMeters(flight);
     const startCam = map.getFreeCameraOptions();
     const startPos =
@@ -489,7 +497,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 
     cameraAnimFrame = requestAnimationFrame(step);
   } catch {
-    const livePos = getLiveFlightPosition(flight);
+    const livePos = computeFlightPosition(flight);
     map.easeTo({
       center: [livePos.lng, livePos.lat],
       zoom: 13.5,
@@ -501,7 +509,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 }
 
 function selectFlight(flight) {
-  const livePos = getLiveFlightPosition(flight);
+  const livePos = computeFlightPosition(flight);
   selectedFlight = {
     ...flight,
     lng: livePos.lng,
@@ -556,7 +564,7 @@ function syncFlightMarkers(flightList) {
   flightList.forEach((flight) => {
     let wrapper = markerElementsById.get(flight.id);
     let marker = markersById.get(flight.id);
-    const livePos = getLiveFlightPosition(flight);
+    const livePos = computeFlightPosition(flight);
 
     if (!wrapper || !marker) {
       wrapper = document.createElement('div');
@@ -610,7 +618,7 @@ function stepLiveMotion(nowMs) {
   }
 
   flights.forEach((flight) => {
-    const pos = getLiveFlightPosition(flight, nowMs);
+    const pos = computeFlightPosition(flight);
     flight.lng = pos.lng;
     flight.lat = pos.lat;
 
@@ -622,7 +630,7 @@ function stepLiveMotion(nowMs) {
 
   if (selectedFlight) {
     const updated = flights.find((f) => f.id === selectedFlight.id) || selectedFlight;
-    const pos = getLiveFlightPosition(updated, nowMs);
+    const pos = computeFlightPosition(updated);
     selectedFlight = {
       ...updated,
       lng: pos.lng,
@@ -651,12 +659,13 @@ function setFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   if (normalized.length === 0) return;
 
   flights = normalized;
+  console.log(`SkyRadar 3D: ${flights.length} live aircraft loaded`);
   syncFlightMarkers(flights);
 
   if (selectedFlight) {
     const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
     if (updatedSelected) {
-      const pos = getLiveFlightPosition(updatedSelected);
+      const pos = computeFlightPosition(updatedSelected);
       selectedFlight = {
         ...updatedSelected,
         lng: pos.lng,
@@ -675,13 +684,18 @@ async function fetchLiveFlights() {
 
   try {
     const center = map.getCenter();
+    const zoom = map.getZoom();
+    // Use 250 NM when zoomed out, 180 NM when zoomed in closer
+    const dist = zoom < 4.5 ? '250' : '180';
+
     const params = new URLSearchParams({
       lat: center.lat.toFixed(2),
       lon: center.lng.toFixed(2),
-      dist: '200'
+      dist
     });
 
     const res = await fetch(`/api/flights?${params.toString()}`, {
+      cache: 'no-store',
       signal: AbortSignal.timeout(9000)
     });
     if (!res.ok) {
@@ -697,6 +711,8 @@ async function fetchLiveFlights() {
 
     if (liveItems.length > 0) {
       setFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
+    } else {
+      console.warn('SkyRadar 3D: 0 airborne aircraft returned for current map center');
     }
   } catch (err) {
     console.warn('Live ADS-B feed slow/unavailable:', err.message);
