@@ -14,15 +14,16 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Tail cam: shallow/level angle along tail looking forward (Mapbox pitch: 0=nadir down, ~82=forward horizon)
-const TAIL_OFFSET_M = 48;
-const TAIL_ZOOM = 15.0;
-const TAIL_PITCH_DEG = 82;
+// Tail cam: mounted behind tail fin looking ahead along flight path
+const TAIL_BACK_DIST_M = 48;
+const TAIL_ALT_LIFT_M = 12;
+const TAIL_LOOKAHEAD_M = 160;
 
-// Underbody cam: high pitch (shallow tilt) looking forward/under toward ground & belly, not top-down nadir
-const UNDERBODY_OFFSET_M = 65;
-const UNDERBODY_ZOOM = 14.6;
-const UNDERBODY_PITCH_DEG = 84;
+// Underbody cam: low/offset beneath aircraft looking up/back at belly + ground below
+const UNDERBODY_SIDE_OFFSET_M = 22;
+const UNDERBODY_FWD_OFFSET_M = 18;
+const UNDERBODY_ALT_DROP_M = 28;
+const UNDERBODY_ZOOM = 15.0;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -355,27 +356,50 @@ function destinationPoint(lat, lon, bearingDeg, distanceMeters) {
   };
 }
 
-function findNearestAirport(lat, lon) {
+function bearingBetweenDeg(lat1, lon1, lat2, lon2) {
+  const toRad = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+  const x =
+    Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+    Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function angleDiffDeg(a, b) {
+  const diff = Math.abs(((a - b + 540) % 360) - 180);
+  return diff;
+}
+
+// Picks a distinct airport aligned with the flight direction rather than always returning the nearest one
+function findDirectionalAirport(lat, lon, headingDeg, direction, excludeCode = null) {
+  const targetBearing = direction === 'ahead' ? headingDeg : (headingDeg + 180) % 360;
   let best = null;
-  let bestDist = Infinity;
+  let bestScore = Infinity;
+
   for (const ap of KNOWN_AIRPORTS) {
-    const d = haversineMeters(lat, lon, ap.lat, ap.lon);
-    if (d < bestDist) {
-      bestDist = d;
+    if (excludeCode && ap.code === excludeCode) continue;
+    const distM = haversineMeters(lat, lon, ap.lat, ap.lon);
+    if (distM < 80000 || distM > 4500000) continue;
+    const brng = bearingBetweenDeg(lat, lon, ap.lat, ap.lon);
+    const angErr = angleDiffDeg(brng, targetBearing);
+    if (angErr > 75) continue;
+    const score = distM * 0.001 + angErr * 45;
+    if (score < bestScore) {
+      bestScore = score;
       best = ap;
     }
   }
-  return best && bestDist <= 600000 ? best : null;
+  return best;
 }
 
-function formatAirportLabel(code, fallbackLat, fallbackLon, fallbackRole) {
+function formatAirportLabel(code, fallbackAirport, fallbackRole) {
   if (code) {
     const matched = KNOWN_AIRPORTS.find((a) => a.code === String(code).toUpperCase());
     return matched ? `${matched.code} • ${matched.name}` : String(code).toUpperCase();
   }
-  if (Number.isFinite(fallbackLat) && Number.isFinite(fallbackLon)) {
-    const near = findNearestAirport(fallbackLat, fallbackLon);
-    if (near) return `${near.code} • ${near.name}`;
+  if (fallbackAirport) {
+    return `${fallbackAirport.code} • ${fallbackAirport.name}`;
   }
   return fallbackRole;
 }
@@ -502,7 +526,6 @@ function computeFlightState(flight) {
   };
 }
 
-// Touches 0m on the ground / landing so the 3D plane meets the terrain cleanly
 function getScaledModelAltitudeMeters(stateOrFlight) {
   const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
   if (realAlt <= GROUND_THRESHOLD_M) return 0;
@@ -514,6 +537,21 @@ function getFlightProgressAndRoute(flight, currentPos) {
   const nowMs = Date.now();
   const speed = Math.max(30, flight.speedMps || 210);
 
+  const destAirport = findDirectionalAirport(
+    currentPos.lat,
+    currentPos.lng,
+    flight.heading,
+    'ahead',
+    flight.originIcao ? String(flight.originIcao).toUpperCase() : null
+  );
+  const origAirport = findDirectionalAirport(
+    currentPos.lat,
+    currentPos.lng,
+    flight.heading,
+    'behind',
+    flight.destinationIcao ? String(flight.destinationIcao).toUpperCase() : (destAirport?.code || null)
+  );
+
   if (Array.isArray(flight.toCoords) && flight.toCoords.length === 2) {
     const [destLng, destLat] = flight.toCoords;
     const distToDestM = haversineMeters(currentPos.lat, currentPos.lng, destLat, destLng);
@@ -522,25 +560,35 @@ function getFlightProgressAndRoute(flight, currentPos) {
 
     let pct = 50;
     let depMs = flight.departureMs || nowMs - 1800000;
-    const origLat = Array.isArray(flight.fromCoords) ? flight.fromCoords[1] : currentPos.lat;
-    const origLng = Array.isArray(flight.fromCoords) ? flight.fromCoords[0] : currentPos.lng;
+    let startLng;
+    let startLat;
 
     if (Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2) {
-      const totalDistM = Math.max(distToDestM + 1, haversineMeters(origLat, origLng, destLat, destLng));
+      [startLng, startLat] = flight.fromCoords;
+      const totalDistM = Math.max(distToDestM + 1, haversineMeters(startLat, startLng, destLat, destLng));
       const flownM = Math.max(0, Math.min(totalDistM, totalDistM - distToDestM));
       pct = Math.round((flownM / totalDistM) * 100);
       const totalSec = totalDistM / speed;
       depMs = etaMs - totalSec * 1000;
+    } else if (origAirport) {
+      startLng = origAirport.lon;
+      startLat = origAirport.lat;
+    } else {
+      const backPt = destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * 1500);
+      startLng = backPt.lng;
+      startLat = backPt.lat;
     }
 
     return {
-      originLabel: formatAirportLabel(flight.originIcao, origLat, origLng, 'Origin Airport'),
-      destinationLabel: formatAirportLabel(flight.destinationIcao, destLat, destLng, 'Destination Airport'),
+      originLabel: formatAirportLabel(flight.originIcao, origAirport, 'Origin Airport'),
+      destinationLabel: formatAirportLabel(flight.destinationIcao, destAirport, 'Destination Airport'),
       departureLabel: formatClockTime(depMs),
       etaLabel: formatClockTime(etaMs),
       remainingLabel: formatDuration(remainingSec),
       distanceLabel: `${(distToDestM / 1000).toFixed(0)} km`,
       progressPct: Math.max(1, Math.min(99, pct)),
+      startLng,
+      startLat,
       targetLng: destLng,
       targetLat: destLat
     };
@@ -553,18 +601,24 @@ function getFlightProgressAndRoute(flight, currentPos) {
   const progressPct = Math.max(1, Math.min(99, Math.round((elapsedMs / spanMs) * 100)));
   const remainingSec = Math.max(0, (etaMs - nowMs) / 1000);
 
-  const horizonSec = 900;
-  const projected = destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * horizonSec);
-  const backPt = destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * 1200);
+  const horizonSec = 1500;
+  const projected = destAirport
+    ? { lng: destAirport.lon, lat: destAirport.lat }
+    : destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * horizonSec);
+  const backPt = origAirport
+    ? { lng: origAirport.lon, lat: origAirport.lat }
+    : destinationPoint(currentPos.lat, currentPos.lng, (flight.heading + 180) % 360, speed * horizonSec);
 
   return {
-    originLabel: formatAirportLabel(flight.originIcao, backPt.lat, backPt.lng, 'Departure Airport'),
-    destinationLabel: formatAirportLabel(flight.destinationIcao, projected.lat, projected.lng, 'Arrival Airport'),
+    originLabel: formatAirportLabel(flight.originIcao, origAirport, 'Departure Airport'),
+    destinationLabel: formatAirportLabel(flight.destinationIcao, destAirport, 'Arrival Airport'),
     departureLabel: formatClockTime(depMs),
     etaLabel: formatClockTime(etaMs),
     remainingLabel: formatDuration(remainingSec),
     distanceLabel: `${((speed * remainingSec) / 1000).toFixed(0)} km`,
     progressPct,
+    startLng: backPt.lng,
+    startLat: backPt.lat,
     targetLng: projected.lng,
     targetLat: projected.lat
   };
@@ -576,6 +630,8 @@ let customPoints = [];
 let selectedFlight = null;
 // 'tail' | 'free' | 'underbody'
 let cameraMode = 'tail';
+// Offset from selected aircraft when in 'free' mode so camera follows while keeping user's angle/zoom
+let freeCamOffset = null;
 let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
@@ -678,42 +734,29 @@ function buildRouteFeature(flight) {
   const currentPos = computeFlightState(flight);
   const routeInfo = getFlightProgressAndRoute(flight, currentPos);
 
-  const start =
-    Array.isArray(flight.fromCoords) && flight.fromCoords.length === 2
-      ? flight.fromCoords
-      : [currentPos.lng, currentPos.lat];
+  const start = [routeInfo.startLng, routeInfo.startLat];
   const current = [currentPos.lng, currentPos.lat];
   const end = [routeInfo.targetLng, routeInfo.targetLat];
 
   const coords = [];
-  const hasOrigin =
-    Array.isArray(flight.fromCoords) &&
-    flight.fromCoords.length === 2 &&
-    haversineMeters(start[1], start[0], current[1], current[0]) > 500;
-
-  if (hasOrigin) {
-    const steps = 16;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const midLng = (start[0] + current[0]) / 2;
-      const midLat = (start[1] + current[1]) / 2;
-      const arcLift = Math.sin(t * Math.PI) * 0.6;
-      const inv = 1 - t;
-      coords.push([
-        inv * inv * start[0] + 2 * inv * t * midLng + t * t * current[0],
-        inv * inv * start[1] + 2 * inv * t * midLat + t * t * current[1] + arcLift
-      ]);
-    }
-  } else {
-    coords.push(current);
+  const steps = 16;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const midLng = (start[0] + current[0]) / 2;
+    const midLat = (start[1] + current[1]) / 2;
+    const arcLift = Math.sin(t * Math.PI) * 0.45;
+    const inv = 1 - t;
+    coords.push([
+      inv * inv * start[0] + 2 * inv * t * midLng + t * t * current[0],
+      inv * inv * start[1] + 2 * inv * t * midLat + t * t * current[1] + arcLift
+    ]);
   }
 
-  const fwdSteps = 16;
-  for (let i = 1; i <= fwdSteps; i++) {
-    const t = i / fwdSteps;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
     const midLng = (current[0] + end[0]) / 2;
     const midLat = (current[1] + end[1]) / 2;
-    const arcLift = Math.sin(t * Math.PI) * 0.4;
+    const arcLift = Math.sin(t * Math.PI) * 0.45;
     const inv = 1 - t;
     coords.push([
       inv * inv * current[0] + 2 * inv * t * midLng + t * t * end[0],
@@ -797,11 +840,22 @@ function dockInfoBoxBottomLeft() {
   }
 }
 
-// Switch to Free Orbit only when the user manually drags/rotates (not on programmatic camera moves)
-map.on('dragstart', () => {
-  if (!isProgrammaticCameraMove && selectedFlight && cameraMode !== 'free') {
-    cameraMode = 'free';
-    syncCameraModeButtons();
+function captureFreeCamOffset(flightState) {
+  if (!selectedFlight || !flightState) return;
+  const c = map.getCenter();
+  freeCamOffset = {
+    dLng: c.lng - flightState.lng,
+    dLat: c.lat - flightState.lat,
+    zoom: map.getZoom(),
+    pitch: map.getPitch(),
+    bearing: map.getBearing()
+  };
+}
+
+// Keep free cam mode active on drag/zoom and update the relative offset around the plane
+map.on('moveend', () => {
+  if (!isProgrammaticCameraMove && selectedFlight && cameraMode === 'free') {
+    captureFreeCamOffset(computeFlightState(selectedFlight));
   }
 });
 
@@ -1050,11 +1104,13 @@ document.addEventListener('click', (e) => {
   if (!target) return;
   const mode = target.getAttribute('data-cam-mode');
   if (!mode || !selectedFlight) return;
+  const liveState = computeFlightState(selectedFlight);
   cameraMode = mode;
-  syncCameraModeButtons();
-  if (mode !== 'free') {
-    updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+  if (mode === 'free') {
+    captureFreeCamOffset(liveState);
   }
+  syncCameraModeButtons();
+  updateAircraftCamera(selectedFlight, liveState, true);
 });
 
 function ensurePersistentCameraBar(parentEl) {
@@ -1176,35 +1232,60 @@ async function hydrateRouteForSelectedFlight(flight) {
 }
 
 function updateAircraftCamera(flight, liveState, force = false) {
-  if (!flight || cameraMode === 'free') return;
+  if (!flight) return;
 
   const now = performance.now();
-  // Throttle camera jumps to ~30fps so Mapbox doesn't fight frame rendering and jitter
-  if (!force && now - lastCamUpdateMs < 33) return;
+  if (!force && now - lastCamUpdateMs < 50) return;
   lastCamUpdateMs = now;
+
+  const scaledAlt = getScaledModelAltitudeMeters(liveState);
 
   isProgrammaticCameraMove = true;
   try {
-    if (cameraMode === 'underbody') {
-      // Positioned slightly ahead along heading at shallow pitch looking forward/under toward ground below
-      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_OFFSET_M);
-      map.jumpTo({
-        center: [fwdPt.lng, fwdPt.lat],
-        zoom: UNDERBODY_ZOOM,
-        pitch: UNDERBODY_PITCH_DEG,
-        bearing: flight.heading
-      });
-    } else {
-      // Tail cam: behind aircraft looking forward with reduced (shallower/more horizon-level) pitch
-      const backBearingDeg = (flight.heading + 180) % 360;
-      const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_OFFSET_M);
-      map.jumpTo({
-        center: [tailPt.lng, tailPt.lat],
-        zoom: TAIL_ZOOM,
-        pitch: TAIL_PITCH_DEG,
-        bearing: flight.heading
-      });
+    if (cameraMode === 'free') {
+      if (!freeCamOffset) captureFreeCamOffset(liveState);
+      if (freeCamOffset) {
+        map.jumpTo({
+          center: [liveState.lng + freeCamOffset.dLng, liveState.lat + freeCamOffset.dLat],
+          zoom: freeCamOffset.zoom,
+          pitch: freeCamOffset.pitch,
+          bearing: freeCamOffset.bearing
+        });
+      }
+      return;
     }
+
+    if (cameraMode === 'underbody') {
+      // Place camera below & to the right/front of the aircraft looking up & across at the belly + ground
+      const fwdPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, UNDERBODY_FWD_OFFSET_M);
+      const sidePt = destinationPoint(fwdPt.lat, fwdPt.lng, (flight.heading + 90) % 360, UNDERBODY_SIDE_OFFSET_M);
+      const camAlt = Math.max(12, scaledAlt - UNDERBODY_ALT_DROP_M);
+
+      const cam = map.getFreeCameraOptions();
+      cam.position = mapboxgl.MercatorCoordinate.fromLngLat([sidePt.lng, sidePt.lat], camAlt);
+      cam.lookAtPoint([liveState.lng, liveState.lat, scaledAlt + 3]);
+      map.setFreeCameraOptions(cam);
+    } else {
+      // Tail cam: mounted behind tail fin looking forward along flight track
+      const backBearingDeg = (flight.heading + 180) % 360;
+      const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_BACK_DIST_M);
+      const lookPt = destinationPoint(liveState.lat, liveState.lng, flight.heading, TAIL_LOOKAHEAD_M);
+      const camAlt = scaledAlt + TAIL_ALT_LIFT_M;
+
+      const cam = map.getFreeCameraOptions();
+      cam.position = mapboxgl.MercatorCoordinate.fromLngLat([tailPt.lng, tailPt.lat], camAlt);
+      cam.lookAtPoint([lookPt.lng, lookPt.lat, scaledAlt]);
+      map.setFreeCameraOptions(cam);
+    }
+  } catch {
+    const backBearingDeg = (flight.heading + 180) % 360;
+    const tailPt = destinationPoint(liveState.lat, liveState.lng, backBearingDeg, TAIL_BACK_DIST_M);
+    map.jumpTo({
+      center: [tailPt.lng, tailPt.lat],
+      zoom: cameraMode === 'underbody' ? UNDERBODY_ZOOM : 15.0,
+      pitch: 78,
+      bearing: flight.heading
+    });
   } finally {
     queueMicrotask(() => {
       isProgrammaticCameraMove = false;
@@ -1222,6 +1303,7 @@ function selectFlight(flight) {
     alt: liveState.alt
   };
   cameraMode = 'tail';
+  freeCamOffset = null;
 
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
@@ -1233,6 +1315,7 @@ function selectFlight(flight) {
 function clearSelectedFlight() {
   selectedFlight = null;
   cameraMode = 'tail';
+  freeCamOffset = null;
   document.getElementById('cam-mode-bar')?.remove();
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
@@ -1286,9 +1369,7 @@ function stepLiveMotion(nowMs) {
       alt: state.alt
     };
 
-    if (cameraMode !== 'free') {
-      updateAircraftCamera(selectedFlight, state, false);
-    }
+    updateAircraftCamera(selectedFlight, state, false);
 
     if (nowMs - lastHudTickMs > 1000) {
       lastHudTickMs = nowMs;
