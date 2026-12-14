@@ -27,36 +27,55 @@ const MAX_SCALED_ALT_M = 1400;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
 
 const REGIONS = [
+  // US Sub-divisions
   {
-    id: 'usa',
-    label: 'USA',
-    center: [-96.0, 38.0],
-    zoom: 3.5,
+    id: 'east-us',
+    label: 'East US',
+    center: [-77.0, 38.0],
+    zoom: 4.3,
     hubs: [
-      { lat: 40.641, lon: -73.778, dist: 250 }, // New York / Northeast
+      { lat: 40.641, lon: -73.778, dist: 250 }, // New York
       { lat: 38.944, lon: -77.456, dist: 250 }, // Washington DC / Mid-Atlantic
-      { lat: 33.64, lon: -84.427, dist: 250 },  // Atlanta / Southeast
-      { lat: 25.795, lon: -80.29, dist: 250 },  // Miami / South Florida
-      { lat: 41.978, lon: -87.904, dist: 250 }, // Chicago / Midwest
-      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / Texas
-      { lat: 39.861, lon: -104.673, dist: 250 },// Denver / Mountain
-      { lat: 33.942, lon: -118.408, dist: 250 },// Los Angeles / SoCal
-      { lat: 37.619, lon: -122.375, dist: 250 },// San Francisco / NorCal
-      { lat: 47.449, lon: -122.309, dist: 250 } // Seattle / Pacific NW
+      { lat: 33.64, lon: -84.427, dist: 250 },  // Atlanta
+      { lat: 25.795, lon: -80.29, dist: 250 }   // Miami
     ]
   },
   {
+    id: 'central-us',
+    label: 'Central US',
+    center: [-94.0, 38.5],
+    zoom: 4.2,
+    hubs: [
+      { lat: 41.978, lon: -87.904, dist: 250 }, // Chicago
+      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / Texas
+      { lat: 29.984, lon: -95.341, dist: 250 }, // Houston
+      { lat: 39.861, lon: -104.673, dist: 250 } // Denver
+    ]
+  },
+  {
+    id: 'west-us',
+    label: 'West US',
+    center: [-118.5, 39.5],
+    zoom: 4.2,
+    hubs: [
+      { lat: 33.942, lon: -118.408, dist: 250 },// Los Angeles
+      { lat: 37.619, lon: -122.375, dist: 250 },// San Francisco
+      { lat: 33.434, lon: -112.012, dist: 250 },// Phoenix
+      { lat: 47.449, lon: -122.309, dist: 250 } // Seattle
+    ]
+  },
+
+  // Rest of Americas
+  {
     id: 'na',
     label: 'NA',
-    center: [-98.0, 45.0],
-    zoom: 3.1,
+    center: [-98.0, 46.0],
+    zoom: 3.3,
     hubs: [
       { lat: 43.677, lon: -79.631, dist: 250 }, // Toronto
       { lat: 45.47, lon: -73.741, dist: 250 },  // Montreal
-      { lat: 51.114, lon: -114.02, dist: 250 }, // Calgary
       { lat: 49.195, lon: -123.182, dist: 250 },// Vancouver
       { lat: 19.436, lon: -99.072, dist: 250 }, // Mexico City
-      { lat: 20.522, lon: -103.311, dist: 250 },// Guadalajara
       { lat: 21.037, lon: -86.877, dist: 250 }  // Cancun
     ]
   },
@@ -64,94 +83,153 @@ const REGIONS = [
     id: 'sa',
     label: 'SA',
     center: [-58.0, -18.0],
-    zoom: 3.2,
+    zoom: 3.3,
     hubs: [
       { lat: -23.435, lon: -46.473, dist: 250 },// Sao Paulo
       { lat: -22.81, lon: -43.25, dist: 250 },   // Rio de Janeiro
-      { lat: -19.624, lon: -43.971, dist: 250 },// Belo Horizonte
-      { lat: -3.776, lon: -38.532, dist: 250 }, // Fortaleza / NE Brazil
+      { lat: -3.776, lon: -38.532, dist: 250 }, // Fortaleza
       { lat: -34.822, lon: -58.536, dist: 250 },// Buenos Aires
-      { lat: -33.393, lon: -70.786, dist: 250 },// Santiago / Chile
-      { lat: -12.022, lon: -77.114, dist: 250 },// Lima / Peru
-      { lat: 4.702, lon: -74.147, dist: 250 }   // Bogota / Colombia
+      { lat: -33.393, lon: -70.786, dist: 250 },// Santiago
+      { lat: -12.022, lon: -77.114, dist: 250 },// Lima
+      { lat: 4.702, lon: -74.147, dist: 250 }   // Bogota
     ]
   },
+
+  // Europe Sub-divisions
   {
-    id: 'india',
-    label: 'India',
-    center: [78.5, 21.0],
-    zoom: 4.1,
+    id: 'west-europe',
+    label: 'W. Europe',
+    center: [-1.5, 48.5],
+    zoom: 4.5,
     hubs: [
-      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi / North
-      { lat: 26.824, lon: 75.812, dist: 250 },  // Jaipur / NW
-      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai / West
-      { lat: 23.077, lon: 72.635, dist: 250 },  // Ahmedabad / Gujarat
-      { lat: 17.24, lon: 78.429, dist: 250 },    // Hyderabad / Central-South
-      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru / South
-      { lat: 12.994, lon: 80.171, dist: 250 },  // Chennai / SE
-      { lat: 22.655, lon: 88.447, dist: 250 }   // Kolkata / East
+      { lat: 51.5, lon: -0.12, dist: 250 },     // London
+      { lat: 53.421, lon: -6.27, dist: 250 },    // Dublin
+      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris
+      { lat: 40.493, lon: -3.566, dist: 250 }   // Madrid
     ]
   },
   {
-    id: 'me',
-    label: 'Middle East',
-    center: [46.0, 25.5],
+    id: 'central-europe',
+    label: 'Central Eur.',
+    center: [10.5, 49.0],
+    zoom: 4.6,
+    hubs: [
+      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt
+      { lat: 52.308, lon: 4.764, dist: 250 },    // Amsterdam
+      { lat: 47.458, lon: 8.548, dist: 250 },    // Zurich
+      { lat: 41.8, lon: 12.238, dist: 250 }      // Rome
+    ]
+  },
+  {
+    id: 'east-europe',
+    label: 'E. Europe',
+    center: [23.0, 50.0],
     zoom: 4.2,
     hubs: [
-      { lat: 25.253, lon: 55.365, dist: 250 },  // Dubai / UAE
-      { lat: 24.433, lon: 54.651, dist: 250 },  // Abu Dhabi
-      { lat: 25.273, lon: 51.608, dist: 250 },  // Doha / Qatar
-      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh / Saudi
-      { lat: 21.679, lon: 39.156, dist: 250 },  // Jeddah / Red Sea
-      { lat: 29.227, lon: 47.969, dist: 250 },  // Kuwait
-      { lat: 23.593, lon: 58.284, dist: 250 }   // Muscat / Oman
+      { lat: 52.166, lon: 20.967, dist: 250 },  // Warsaw
+      { lat: 50.088, lon: 14.421, dist: 250 },  // Prague
+      { lat: 44.571, lon: 26.085, dist: 250 },  // Bucharest
+      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul
     ]
   },
+
+  // Africa Sub-divisions
   {
     id: 'west-africa',
-    label: 'West Africa',
-    center: [2.0, 9.0],
-    zoom: 4.3,
+    label: 'W. Africa',
+    center: [2.5, 9.0],
+    zoom: 4.4,
     hubs: [
       { lat: 9.007, lon: 7.263, dist: 250 },    // Abuja
       { lat: 6.577, lon: 3.321, dist: 250 },    // Lagos
-      { lat: 4.755, lon: 7.013, dist: 250 },    // Port Harcourt / Niger Delta
-      { lat: 12.036, lon: 8.525, dist: 250 },   // Kano / Northern Nigeria
-      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra / Ghana
-      { lat: 5.261, lon: -3.926, dist: 250 },   // Abidjan / Cote d'Ivoire
-      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar / Senegal
+      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra
+      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar
     ]
   },
   {
-    id: 'europe',
-    label: 'Europe',
-    center: [10.0, 48.0],
-    zoom: 3.8,
+    id: 'east-africa',
+    label: 'E. Africa',
+    center: [36.0, 1.0],
+    zoom: 4.3,
     hubs: [
-      { lat: 51.5, lon: -0.12, dist: 250 },     // London / UK
-      { lat: 53.421, lon: -6.27, dist: 250 },    // Dublin / Ireland
-      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris / France
-      { lat: 52.308, lon: 4.764, dist: 250 },    // Amsterdam / Benelux
-      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt / Germany
-      { lat: 40.493, lon: -3.566, dist: 250 },  // Madrid / Spain
-      { lat: 41.8, lon: 12.238, dist: 250 },     // Rome / Italy
-      { lat: 59.651, lon: 17.918, dist: 250 },  // Stockholm / Nordics
-      { lat: 52.166, lon: 20.967, dist: 250 },  // Warsaw / Central-East Europe
-      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul / SE Europe
+      { lat: -1.319, lon: 36.927, dist: 250 },  // Nairobi
+      { lat: 8.978, lon: 38.799, dist: 250 },   // Addis Ababa
+      { lat: -6.878, lon: 39.203, dist: 250 },  // Dar es Salaam
+      { lat: 0.542, lon: 32.444, dist: 250 }    // Entebbe
+    ]
+  },
+  {
+    id: 'south-africa',
+    label: 'S. Africa',
+    center: [25.0, -26.0],
+    zoom: 4.3,
+    hubs: [
+      { lat: -26.139, lon: 28.246, dist: 250 }, // Johannesburg
+      { lat: -33.971, lon: 18.602, dist: 250 }, // Cape Town
+      { lat: -29.614, lon: 31.119, dist: 250 }  // Durban
+    ]
+  },
+  {
+    id: 'north-africa',
+    label: 'N. Africa',
+    center: [15.0, 29.0],
+    zoom: 4.0,
+    hubs: [
+      { lat: 30.121, lon: 31.405, dist: 250 },  // Cairo
+      { lat: 33.367, lon: -7.59, dist: 250 },    // Casablanca
+      { lat: 36.851, lon: 10.227, dist: 250 },  // Tunis
+      { lat: 36.691, lon: 3.215, dist: 250 }    // Algiers
+    ]
+  },
+
+  // Middle East & Asia Sub-divisions
+  {
+    id: 'me',
+    label: 'Middle East',
+    center: [46.5, 25.5],
+    zoom: 4.3,
+    hubs: [
+      { lat: 25.253, lon: 55.365, dist: 250 },  // Dubai
+      { lat: 25.273, lon: 51.608, dist: 250 },  // Doha
+      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh
+      { lat: 21.679, lon: 39.156, dist: 250 }   // Jeddah
+    ]
+  },
+  {
+    id: 'indian-subcontinent',
+    label: 'Indian Sub.',
+    center: [78.5, 21.0],
+    zoom: 4.1,
+    hubs: [
+      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi
+      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai
+      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru
+      { lat: 22.655, lon: 88.447, dist: 250 },  // Kolkata
+      { lat: 24.906, lon: 67.161, dist: 250 }   // Karachi
+    ]
+  },
+  {
+    id: 'se-asia',
+    label: 'SE Asia',
+    center: [106.0, 6.0],
+    zoom: 4.0,
+    hubs: [
+      { lat: 1.359, lon: 103.989, dist: 250 },  // Singapore
+      { lat: 2.745, lon: 101.71, dist: 250 },   // Kuala Lumpur
+      { lat: 13.69, lon: 100.75, dist: 250 },    // Bangkok
+      { lat: -6.125, lon: 106.656, dist: 250 }, // Jakarta
+      { lat: 14.508, lon: 121.019, dist: 250 }  // Manila
     ]
   },
   {
     id: 'east-asia',
     label: 'East Asia',
-    center: [118.0, 26.0],
-    zoom: 3.6,
+    center: [122.0, 29.0],
+    zoom: 3.8,
     hubs: [
       { lat: 35.676, lon: 139.65, dist: 250 },   // Tokyo
-      { lat: 34.434, lon: 135.244, dist: 250 },  // Osaka / Kansai
       { lat: 37.46, lon: 126.441, dist: 250 },   // Seoul
-      { lat: 40.08, lon: 116.584, dist: 250 },   // Beijing / North China
       { lat: 31.144, lon: 121.808, dist: 250 },  // Shanghai
-      { lat: 23.392, lon: 113.299, dist: 250 },  // Guangzhou / South China
       { lat: 22.308, lon: 113.918, dist: 250 },  // Hong Kong
       { lat: 25.077, lon: 121.233, dist: 250 }   // Taipei
     ]
@@ -700,7 +778,7 @@ function updateTopLeftStatus(msg = '') {
   if (activeNames.length > 0) parts.push(activeNames.join(', '));
   if (customPoints.length > 0) parts.push(`${customPoints.length} spot(s)`);
   if (parts.length === 0) {
-    statusEl.textContent = 'Toggle a tab or click any empty map spot to fill gaps';
+    statusEl.textContent = 'Toggle a sub-region or click the map to load flights';
   } else {
     statusEl.textContent = `${flights.length} flights • ${parts.join(' + ')}`;
   }
@@ -726,7 +804,7 @@ function ensureTopLeftRegionUi() {
   panel.style.top = '14px';
   panel.style.left = '14px';
   panel.style.zIndex = '30';
-  panel.style.maxWidth = '290px';
+  panel.style.maxWidth = '310px';
   panel.style.padding = '9px 10px';
   panel.style.borderRadius = '10px';
   panel.style.background = 'rgba(15, 23, 42, 0.86)';
@@ -742,14 +820,14 @@ function ensureTopLeftRegionUi() {
         id="tl-region-${escapeHtml(r.id)}"
         type="button"
         data-region-id="${escapeHtml(r.id)}"
-        style="padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.85);color:#e2e8f0;font-size:11px;font-weight:600;cursor:pointer;transition:all 0.15s ease;"
+        style="padding:4px 7px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.85);color:#e2e8f0;font-size:11px;font-weight:600;cursor:pointer;transition:all 0.15s ease;"
       >${escapeHtml(r.label)}</button>
     `
   ).join('');
 
   panel.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Regions &amp; Hubs</span>
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Sub-Regions</span>
       <button
         id="tl-region-clear"
         type="button"
