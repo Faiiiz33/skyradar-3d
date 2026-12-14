@@ -12,10 +12,8 @@ if (!mapboxgl.accessToken) {
   console.error('window.MAPBOX_TOKEN is empty. Check config.js.');
 }
 
-// Adjust by 0, 90, -90, or 180 if your base .glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Per-model offsets (in degrees) relative to MODEL_NOSE_OFFSET_DEG.
 const MODEL_NOSE_OFFSETS = {
   a320: 0,
   a340: -90,
@@ -101,7 +99,6 @@ const MODEL_ATTRIBUTIONS = [
   }
 ];
 
-// Camera presets
 const TAIL_ZOOM = 15.2;
 const TAIL_PITCH = 72;
 
@@ -109,16 +106,15 @@ const UNDERBODY_ZOOM = 15.8;
 const UNDERBODY_PITCH = 32;
 const UNDERBODY_SIDE_ANGLE_DEG = 125;
 
-// Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
 const MAX_LIVE_FLIGHTS = 1200;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
 
-// Ground threshold (~<= 25m / ~80ft) and 3D render elevation cap
 const GROUND_THRESHOLD_M = 25;
-const MAX_3D_ALTITUDE_M = 5000;
+const MAX_3D_ALTITUDE_M = 12500;
+const MAX_VISUAL_HEIGHT_M = 950;
 
 const routeLookupCache = new Map();
 const modelTemplateCache = new Map();
@@ -439,7 +435,6 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-// Search, filter & dropdown state
 let useMetricUnits = false;
 let isLivePaused = false;
 let routeFromQuery = '';
@@ -627,16 +622,22 @@ function computeFlightState(flight) {
   const liveAlt =
     flight.onGround || baseAlt <= 5
       ? 0
-      : Math.max(0, Math.min(13500, Math.round(baseAlt + vRateMps * elapsedSec)));
+      : Math.max(0, Math.min(14000, Math.round(baseAlt + vRateMps * elapsedSec)));
 
   return { lng: pos.lng, lat: pos.lat, alt: liveAlt };
 }
 
-// 3D model elevation is strictly the plane's height (capped at 5000m, 0m when on ground / landing)
 function getScaledModelAltitudeMeters(stateOrFlight) {
   const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
   if (stateOrFlight?.onGround || realAlt <= GROUND_THRESHOLD_M) return 0;
   return Math.min(MAX_3D_ALTITUDE_M, Math.round(realAlt));
+}
+
+function getVisualMeshAltitudeMeters(stateOrFlight) {
+  const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
+  if (stateOrFlight?.onGround || realAlt <= GROUND_THRESHOLD_M) return 0;
+  const normalized = clampVal(realAlt / MAX_3D_ALTITUDE_M, 0, 1);
+  return Math.round(Math.pow(normalized, 0.65) * MAX_VISUAL_HEIGHT_M);
 }
 
 function getFlightProgressAndRoute(flight, currentPos) {
@@ -719,7 +720,7 @@ let show3DModel = false;
 let cameraMode = 'tail';
 
 const tailOffsets = { xOffsetMeters: 0, dirDeltaDeg: 0, angleDeltaDeg: 0 };
-const freeCamState = { zoom: 15.0, bearing: 0, pitch: 55, xOffsetMeters: 0 };
+const freeCamState = { zoom: 14.8, bearing: 0, pitch: 45, xOffsetMeters: 0 };
 
 let renderErrorLogged = false;
 let styleReady = false;
@@ -907,6 +908,18 @@ function dockCompass() {
   ctrl.style.zIndex = '32';
 }
 
+function syncInfoDropdownDom() {
+  const body = document.getElementById('flight-info-collapsible');
+  const arrow = document.getElementById('info-dropdown-arrow');
+  if (body) {
+    body.setAttribute('data-open', isInfoOpen ? 'true' : 'false');
+    body.style.setProperty('display', isInfoOpen ? 'block' : 'none', 'important');
+  }
+  if (arrow) {
+    arrow.textContent = isInfoOpen ? '▲' : '▼';
+  }
+}
+
 function applyInfoBoxLayout() {
   const mobile = isMobileViewport();
   const hud =
@@ -922,20 +935,18 @@ function applyInfoBoxLayout() {
     hud.style.left = '12px';
     hud.style.right = 'auto';
     hud.style.bottom = 'auto';
-    hud.style.width = mobile ? '156px' : '296px';
+    hud.style.width = mobile ? '164px' : '296px';
     hud.style.maxWidth = mobile ? 'calc(50vw - 18px)' : '320px';
-    hud.style.maxHeight = mobile ? '70vh' : 'calc(100vh - 180px)';
+    hud.style.maxHeight = mobile ? '72vh' : 'calc(100vh - 180px)';
     hud.style.overflowY = 'auto';
     hud.style.padding = mobile ? '7px 8px' : '9px 10px';
     hud.style.borderRadius = '10px';
-    hud.style.zIndex = '35';
+    hud.style.zIndex = '55';
     hud.style.pointerEvents = 'auto';
+    hud.style.touchAction = 'manipulation';
   }
 
-  const body = document.getElementById('flight-info-collapsible');
-  const arrow = document.getElementById('info-dropdown-arrow');
-  if (body) body.style.display = isInfoOpen ? 'block' : 'none';
-  if (arrow) arrow.textContent = isInfoOpen ? '▲' : '▼';
+  syncInfoDropdownDom();
 }
 
 function getEffectiveCameraValues(flight) {
@@ -943,8 +954,8 @@ function getEffectiveCameraValues(flight) {
   const altMeters = Math.max(0, Number(flight?.alt ?? 0));
   const altFactor = clampVal(altMeters / MAX_3D_ALTITUDE_M, 0, 1);
 
-  const dynamicTailZoom = TAIL_ZOOM - 0.75 - altFactor * 2.1;
-  const dynamicTailPitch = 42 - altFactor * 6;
+  const dynamicTailZoom = TAIL_ZOOM - 1.0 - altFactor * 2.5;
+  const dynamicTailPitch = 36 - altFactor * 10;
 
   if (cameraMode === 'free') {
     return {
@@ -955,9 +966,9 @@ function getEffectiveCameraValues(flight) {
   }
   if (cameraMode === 'underbody') {
     return {
-      zoom: clampVal(UNDERBODY_ZOOM - 0.6 - altFactor * 1.8, 10.5, 18.5),
+      zoom: clampVal(UNDERBODY_ZOOM - 0.8 - altFactor * 2.2, 10.5, 18.5),
       bearing: normalizeBearingDeg(heading + UNDERBODY_SIDE_ANGLE_DEG),
-      pitch: Math.min(UNDERBODY_PITCH, 32)
+      pitch: Math.min(UNDERBODY_PITCH, 30)
     };
   }
   return {
@@ -998,7 +1009,7 @@ function syncCameraSliderUI() {
   } else if (cameraMode === 'free') {
     if (xInput) { xInput.min = '-1000'; xInput.max = '1000'; xInput.step = '10'; xInput.value = String(freeCamState.xOffsetMeters); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
-    if (aInput) { aInput.min = '0'; aInput.max = '85'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
+    if (aInput) { aInput.min = '0'; aInput.max = '85'; dInput.step = '1'; dInput.value = String(freeCamState.pitch); }
     if (xVal) xVal.textContent = `${freeCamState.xOffsetMeters > 0 ? '+' : ''}${freeCamState.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
@@ -1165,13 +1176,15 @@ const plane3DLayer = {
 
     try {
       const liveState = computeFlightState(selectedFlight);
-      const modelAltMeters = getScaledModelAltitudeMeters(liveState);
+      const visualAltMeters = getVisualMeshAltitudeMeters(liveState);
+      const altRatio = clampVal((liveState.alt || 0) / MAX_3D_ALTITUDE_M, 0, 1);
+
       const mercator = mapboxgl.MercatorCoordinate.fromLngLat(
         [liveState.lng, liveState.lat],
-        modelAltMeters
+        visualAltMeters
       );
       const meterUnit = mercator.meterInMercatorCoordinateUnits();
-      const scale = meterUnit * 32;
+      const scale = meterUnit * (38 + altRatio * 20);
 
       const activeModelKey =
         this.activeMeshKey?.split(':')[1] || resolveModelKey(selectedFlight.aircraftType);
@@ -1179,7 +1192,7 @@ const plane3DLayer = {
         -(selectedFlight.heading + getModelNoseOffsetDeg(activeModelKey))
       );
       const climbPitchRad =
-        modelAltMeters <= 0
+        visualAltMeters <= 0
           ? 0
           : THREE.MathUtils.clamp(((selectedFlight.verticalRateFpm || 0) / 3000) * 0.12, -0.16, 0.16);
 
@@ -1187,7 +1200,6 @@ const plane3DLayer = {
       const rotY = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(0, 1, 0), compassYawRad);
       const orientMat = new THREE.Matrix4().multiplyMatrices(rotX, rotY);
 
-      // Offset along local X axis of the plane without altering its altitude
       const xOffsetMeters = getActiveXOffsetMeters();
       const localX = new THREE.Vector3(xOffsetMeters * meterUnit, 0, 0).applyMatrix4(orientMat);
 
@@ -1469,6 +1481,8 @@ function applySearchBoxLayout() {
   panel.style.maxHeight = mobile ? '70vh' : 'calc(100vh - 110px)';
   panel.style.overflowY = 'auto';
   panel.style.padding = mobile ? '7px 8px' : '9px 10px';
+  panel.style.zIndex = '37';
+  panel.style.touchAction = 'manipulation';
 
   if (body) body.style.display = isSearchOpen ? 'flex' : 'none';
   if (arrow) arrow.textContent = isSearchOpen ? '▲' : '▼';
@@ -1484,7 +1498,7 @@ function ensureTopRightRegionDropdown() {
   const panel = document.createElement('div');
   panel.id = 'tr-region-panel';
   panel.style.position = 'fixed';
-  panel.style.zIndex = '35';
+  panel.style.zIndex = '37';
   panel.style.borderRadius = '10px';
   panel.style.background = 'rgba(15, 23, 42, 0.92)';
   panel.style.backdropFilter = 'blur(8px)';
@@ -1498,9 +1512,9 @@ function ensureTopRightRegionDropdown() {
   ).join('');
 
   panel.innerHTML = `
-    <button id="search-dropdown-toggle" type="button" style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;background:transparent;border:none;padding:0;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;cursor:pointer;">
+    <button id="search-dropdown-toggle" type="button" style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;background:transparent;border:none;padding:2px 0;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;cursor:pointer;touch-action:manipulation;">
       <span>Search &amp; Region</span>
-      <span id="search-dropdown-arrow" style="color:#94a3b8;font-size:9px;">${isSearchOpen ? '▲' : '▼'}</span>
+      <span id="search-dropdown-arrow" style="color:#94a3b8;font-size:10px;">${isSearchOpen ? '▲' : '▼'}</span>
     </button>
 
     <div id="tr-search-collapsible" style="display:${isSearchOpen ? 'flex' : 'none'};flex-direction:column;margin-top:6px;">
@@ -1578,11 +1592,18 @@ function ensureTopRightRegionDropdown() {
   document.body.appendChild(panel);
   applySearchBoxLayout();
 
-  document.getElementById('search-dropdown-toggle')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    isSearchOpen = !isSearchOpen;
-    applySearchBoxLayout();
-  });
+  const searchToggleBtn = document.getElementById('search-dropdown-toggle');
+  if (searchToggleBtn) {
+    searchToggleBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+    });
+    searchToggleBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      isSearchOpen = !isSearchOpen;
+      applySearchBoxLayout();
+    });
+  }
 
   const selectEl = document.getElementById('tr-region-select');
   selectEl?.addEventListener('change', (e) => {
@@ -1713,77 +1734,86 @@ function handleCameraSliderChange(e) {
 
 document.addEventListener('input', handleCameraSliderChange);
 
-document.addEventListener('click', (e) => {
-  if (e.target instanceof Element && e.target.closest('#info-dropdown-toggle')) {
-    e.stopPropagation();
-    isInfoOpen = !isInfoOpen;
-    applyInfoBoxLayout();
-    return;
-  }
+document.addEventListener(
+  'click',
+  (e) => {
+    if (!(e.target instanceof Element)) return;
 
-  const pickBtn = e.target instanceof Element ? e.target.closest('[data-pick-flight]') : null;
-  if (pickBtn) {
-    const targetId = pickBtn.getAttribute('data-pick-flight');
-    const found = flights.find((f) => f.id === targetId);
-    if (found) {
-      selectFlight(found);
-      map.flyTo({ center: [found.lng, found.lat], zoom: Math.max(map.getZoom(), 6.5), duration: 700 });
+    const toggleBtn = e.target.closest('#info-dropdown-toggle');
+    if (toggleBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      isInfoOpen = !isInfoOpen;
+      syncInfoDropdownDom();
+      return;
     }
-    return;
-  }
 
-  const target = e.target instanceof Element ? e.target.closest('#toggle-3d-btn, [data-cam-mode], #cam-reset-btn') : null;
-  if (!target || !selectedFlight) return;
+    const pickBtn = e.target.closest('[data-pick-flight]');
+    if (pickBtn) {
+      const targetId = pickBtn.getAttribute('data-pick-flight');
+      const found = flights.find((f) => f.id === targetId);
+      if (found) {
+        selectFlight(found);
+        map.flyTo({ center: [found.lng, found.lat], zoom: Math.max(map.getZoom(), 6.5), duration: 700 });
+      }
+      return;
+    }
 
-  if (target.id === 'toggle-3d-btn') {
-    show3DModel = !show3DModel;
-    if (show3DModel) {
-      cameraMode = 'tail';
-      tailOffsets.xOffsetMeters = 0;
-      tailOffsets.dirDeltaDeg = 0;
-      tailOffsets.angleDeltaDeg = 0;
-      plane3DLayer.syncSelectedModel(selectedFlight);
+    const target = e.target.closest('#toggle-3d-btn, [data-cam-mode], #cam-reset-btn');
+    if (!target || !selectedFlight) return;
+
+    if (target.id === 'toggle-3d-btn') {
+      show3DModel = !show3DModel;
+      if (show3DModel) {
+        cameraMode = 'tail';
+        tailOffsets.xOffsetMeters = 0;
+        tailOffsets.dirDeltaDeg = 0;
+        tailOffsets.angleDeltaDeg = 0;
+        plane3DLayer.syncSelectedModel(selectedFlight);
+        updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+      } else {
+        plane3DLayer.syncSelectedModel(null);
+      }
+      syncCameraModeButtons();
+      syncCameraSliderUI();
+      map.triggerRepaint();
+      return;
+    }
+
+    if (target.id === 'cam-reset-btn') {
+      if (cameraMode === 'tail') {
+        tailOffsets.xOffsetMeters = 0;
+        tailOffsets.dirDeltaDeg = 0;
+        tailOffsets.angleDeltaDeg = 0;
+      } else if (cameraMode === 'free') {
+        freeCamState.xOffsetMeters = 0;
+        freeCamState.zoom = TAIL_ZOOM;
+        freeCamState.bearing = normalizeBearingDeg(selectedFlight.heading);
+        freeCamState.pitch = 45;
+      }
+      syncCameraSliderUI();
       updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
-    } else {
-      plane3DLayer.syncSelectedModel(null);
+      map.triggerRepaint();
+      return;
+    }
+
+    const mode = target.getAttribute('data-cam-mode');
+    if (!mode || !show3DModel) return;
+
+    cameraMode = mode;
+    if (mode === 'free') {
+      freeCamState.zoom = clampVal(Number(map.getZoom().toFixed(1)) || 14.8, 11.5, 18.0);
+      freeCamState.bearing = normalizeBearingDeg(map.getBearing());
+      freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 85);
     }
     syncCameraModeButtons();
     syncCameraSliderUI();
-    map.triggerRepaint();
-    return;
-  }
-
-  if (target.id === 'cam-reset-btn') {
-    if (cameraMode === 'tail') {
-      tailOffsets.xOffsetMeters = 0;
-      tailOffsets.dirDeltaDeg = 0;
-      tailOffsets.angleDeltaDeg = 0;
-    } else if (cameraMode === 'free') {
-      freeCamState.xOffsetMeters = 0;
-      freeCamState.zoom = TAIL_ZOOM;
-      freeCamState.bearing = normalizeBearingDeg(selectedFlight.heading);
-      freeCamState.pitch = 55;
-    }
-    syncCameraSliderUI();
     updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
     map.triggerRepaint();
-    return;
-  }
-
-  const mode = target.getAttribute('data-cam-mode');
-  if (!mode || !show3DModel) return;
-
-  cameraMode = mode;
-  if (mode === 'free') {
-    freeCamState.zoom = clampVal(Number(map.getZoom().toFixed(1)) || 15.0, 11.5, 18.0);
-    freeCamState.bearing = normalizeBearingDeg(map.getBearing());
-    freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 85);
-  }
-  syncCameraModeButtons();
-  syncCameraSliderUI();
-  updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
-  map.triggerRepaint();
-});
+  },
+  true
+);
 
 window.addEventListener('resize', () => {
   applyInfoBoxLayout();
@@ -1814,7 +1844,6 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Dedicated bottom-left box for 3D View controls
 function ensureBottomLeft3DBox() {
   let wrapper = document.getElementById('cam-controls-wrapper');
   if (!wrapper) {
@@ -1889,7 +1918,7 @@ function updateFlightHud(flight, currentState) {
   ensureBottomLeft3DBox();
   dockCompass();
 
-  const modelAltMeters = getScaledModelAltitudeMeters(currentState);
+  const visualAltMeters = getVisualMeshAltitudeMeters(currentState);
   const vRate = flight.verticalRateFpm || 0;
   const vRateLabel =
     currentState.alt <= GROUND_THRESHOLD_M
@@ -1919,8 +1948,8 @@ function updateFlightHud(flight, currentState) {
       headerBtn.id = 'info-dropdown-toggle';
       headerBtn.type = 'button';
       headerBtn.style.cssText =
-        'display:flex;align-items:center;justify-content:space-between;width:100%;background:transparent;border:none;padding:0 0 4px;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.05em;font-weight:700;cursor:pointer;';
-      headerBtn.innerHTML = `<span>Aircraft Info</span><span id="info-dropdown-arrow" style="color:#94a3b8;font-size:9px;">${isInfoOpen ? '▲' : '▼'}</span>`;
+        'display:flex;align-items:center;justify-content:space-between;width:100%;background:rgba(30,41,59,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:6px;padding:6px 8px;margin-bottom:4px;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.05em;font-weight:700;cursor:pointer;touch-action:manipulation;position:relative;z-index:56;pointer-events:auto;';
+      headerBtn.innerHTML = `<span>Aircraft Info</span><span id="info-dropdown-arrow" style="color:#e2e8f0;font-size:11px;">${isInfoOpen ? '▲' : '▼'}</span>`;
       hudParent.insertBefore(headerBtn, hudParent.firstChild);
     }
 
@@ -1931,7 +1960,6 @@ function updateFlightHud(flight, currentState) {
       detailsEl.parentNode?.insertBefore(collapsibleWrap, detailsEl.nextSibling);
       collapsibleWrap.appendChild(detailsEl);
     }
-    collapsibleWrap.style.display = isInfoOpen ? 'block' : 'none';
 
     let telemetryBox = document.getElementById('flight-telemetry-body');
     if (!telemetryBox) {
@@ -1959,11 +1987,13 @@ function updateFlightHud(flight, currentState) {
           <div><b>Model:</b> ${escapeHtml(acDetails.maker)} ${escapeHtml(acDetails.model)}</div>
           <div><b>Mesh:</b> ${escapeHtml(modelKey)}.glb • <b>Reg:</b> ${escapeHtml(flight.reg)}</div>
           <div><b>ICAO:</b> ${escapeHtml(flight.hex)} • <b>Sqk:</b> ${escapeHtml(flight.squawk)}</div>
-          <div><b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${modelAltMeters}m` : ''}</div>
+          <div><b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D H:</b> ${visualAltMeters}m` : ''}</div>
           <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${escapeHtml(formatSpeedLabel(flight.speedKnots))} • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
     `;
+
+    syncInfoDropdownDom();
   }
 
   if (atcBtn) {
@@ -2033,6 +2063,7 @@ function updateAircraftCamera(flight, liveState, force = false) {
   if (!force && now - lastCamUpdateMs < 50) return;
   lastCamUpdateMs = now;
 
+  const visualAltMeters = getVisualMeshAltitudeMeters(liveState);
   const camVals = getEffectiveCameraValues({ ...flight, alt: liveState.alt });
 
   let targetLng = liveState.lng;
@@ -2046,12 +2077,18 @@ function updateAircraftCamera(flight, liveState, force = false) {
 
   isProgrammaticCameraMove = true;
   try {
-    map.jumpTo({
+    const jumpOpts = {
       center: [targetLng, targetLat],
       zoom: camVals.zoom,
       pitch: camVals.pitch,
       bearing: camVals.bearing
-    });
+    };
+    if (typeof map.setElevation === 'function') {
+      map.setElevation(visualAltMeters);
+    } else if ('elevation' in map) {
+      jumpOpts.elevation = visualAltMeters;
+    }
+    map.jumpTo(jumpOpts);
   } finally {
     queueMicrotask(() => {
       isProgrammaticCameraMove = false;
@@ -2076,7 +2113,7 @@ function selectFlight(flight) {
   plane3DLayer.syncSelectedModel(null);
 
   if (isMobileViewport()) {
-    isInfoOpen = false;
+    isInfoOpen = true;
     isSearchOpen = false;
     applySearchBoxLayout();
   }
