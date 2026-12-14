@@ -26,12 +26,104 @@ const MIN_SCALED_ALT_M = 80;
 const MAX_SCALED_ALT_M = 1400;
 const REFERENCE_MAX_REAL_ALT_M = 12500;
 
-const SUB_AREAS = [
-  { label: 'West Africa', lat: 9.007, lon: 7.263, dist: 250, zoom: 5.5 },
-  { label: 'W. Europe', lat: 48.856, lon: 2.352, dist: 250, zoom: 5.5 },
-  { label: 'Gulf / ME', lat: 25.253, lon: 55.365, dist: 250, zoom: 5.5 },
-  { label: 'US East', lat: 40.641, lon: -73.778, dist: 250, zoom: 5.5 },
-  { label: 'East Asia', lat: 35.676, lon: 139.65, dist: 250, zoom: 5.5 }
+const REGIONS = [
+  {
+    id: 'usa',
+    label: 'USA',
+    center: [-96.0, 38.0],
+    zoom: 3.6,
+    hubs: [
+      { lat: 40.641, lon: -73.778, dist: 250 }, // New York / Northeast
+      { lat: 41.978, lon: -87.904, dist: 250 }, // Chicago / Midwest
+      { lat: 33.64, lon: -84.427, dist: 250 },   // Atlanta / Southeast
+      { lat: 32.897, lon: -97.038, dist: 250 }, // Dallas / South Central
+      { lat: 33.942, lon: -118.408, dist: 250 } // Los Angeles / West Coast
+    ]
+  },
+  {
+    id: 'na',
+    label: 'NA',
+    center: [-98.0, 44.0],
+    zoom: 3.2,
+    hubs: [
+      { lat: 43.677, lon: -79.631, dist: 250 }, // Toronto / Canada East
+      { lat: 49.195, lon: -123.182, dist: 250 },// Vancouver / Canada West
+      { lat: 19.436, lon: -99.072, dist: 250 }, // Mexico City
+      { lat: 25.795, lon: -80.29, dist: 250 }   // Miami / South NA corridor
+    ]
+  },
+  {
+    id: 'sa',
+    label: 'SA',
+    center: [-58.0, -18.0],
+    zoom: 3.3,
+    hubs: [
+      { lat: -23.435, lon: -46.473, dist: 250 },// Sao Paulo / Brazil
+      { lat: -34.822, lon: -58.536, dist: 250 },// Buenos Aires / Argentina
+      { lat: -12.022, lon: -77.114, dist: 250 },// Lima / Peru
+      { lat: 4.702, lon: -74.147, dist: 250 }   // Bogota / Colombia
+    ]
+  },
+  {
+    id: 'india',
+    label: 'India',
+    center: [78.5, 21.5],
+    zoom: 4.2,
+    hubs: [
+      { lat: 28.556, lon: 77.1, dist: 250 },    // Delhi / North India
+      { lat: 19.089, lon: 72.865, dist: 250 },  // Mumbai / West India
+      { lat: 13.198, lon: 77.706, dist: 250 },  // Bengaluru / South India
+      { lat: 22.655, lon: 88.447, dist: 250 }   // Kolkata / East India
+    ]
+  },
+  {
+    id: 'me',
+    label: 'Middle East',
+    center: [47.0, 26.0],
+    zoom: 4.3,
+    hubs: [
+      { lat: 25.253, lon: 55.365, dist: 250 },  // Dubai / UAE
+      { lat: 25.273, lon: 51.608, dist: 250 },  // Doha / Qatar
+      { lat: 24.957, lon: 46.698, dist: 250 },  // Riyadh / Saudi Arabia
+      { lat: 29.227, lon: 47.969, dist: 250 }   // Kuwait / Northern Gulf
+    ]
+  },
+  {
+    id: 'west-africa',
+    label: 'West Africa',
+    center: [3.0, 8.5],
+    zoom: 4.5,
+    hubs: [
+      { lat: 9.007, lon: 7.263, dist: 250 },    // Abuja
+      { lat: 6.577, lon: 3.321, dist: 250 },    // Lagos
+      { lat: 5.605, lon: -0.167, dist: 250 },   // Accra
+      { lat: 14.74, lon: -17.49, dist: 250 }    // Dakar
+    ]
+  },
+  {
+    id: 'europe',
+    label: 'Europe',
+    center: [8.0, 48.5],
+    zoom: 3.9,
+    hubs: [
+      { lat: 51.5, lon: -0.12, dist: 250 },     // London
+      { lat: 48.856, lon: 2.352, dist: 250 },   // Paris
+      { lat: 50.11, lon: 8.68, dist: 250 },     // Frankfurt
+      { lat: 41.275, lon: 28.751, dist: 250 }   // Istanbul
+    ]
+  },
+  {
+    id: 'east-asia',
+    label: 'East Asia',
+    center: [122.0, 28.0],
+    zoom: 3.8,
+    hubs: [
+      { lat: 35.676, lon: 139.65, dist: 250 },   // Tokyo
+      { lat: 37.46, lon: 126.441, dist: 250 },   // Seoul
+      { lat: 31.144, lon: 121.808, dist: 250 },  // Shanghai
+      { lat: 22.308, lon: 113.918, dist: 250 }   // Hong Kong
+    ]
+  }
 ];
 
 function haversineMeters(lat1, lon1, lat2, lon2) {
@@ -89,7 +181,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
-function normalizeFlight(raw, fetchedAtMs = Date.now()) {
+function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const lng = Number(raw.lng ?? raw.longitude ?? raw.lon);
   const lat = Number(raw.lat ?? raw.latitude);
 
@@ -130,6 +222,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
     reg: reg || 'ADS-B',
     aircraftType: typeCode,
     airline: reg ? `Reg ${reg} • ${typeCode}` : `Live ADS-B • ${typeCode}`,
+    regionId,
     lng,
     lat,
     baseLng: lng,
@@ -239,14 +332,15 @@ function getFlightProgressAndRoute(flight, currentPos) {
 }
 
 let flights = [];
-let loadedAreas = []; // Array of { lat, lon, dist, label } clicked/loaded by user
+const activeRegionIds = new Set();
+let customPoints = [];
 let selectedFlight = null;
 let cameraAnimFrame = null;
 let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
-let isFetchingArea = false;
+let isFetching = false;
 let lastHudTickMs = 0;
 let lastGeoJsonSyncMs = 0;
 
@@ -562,163 +656,123 @@ const plane3DLayer = {
   }
 };
 
-function updateAreaStatusText(customMsg = '') {
-  const statusEl = document.getElementById('fr24-search-status');
+function updateTopLeftStatus(msg = '') {
+  const statusEl = document.getElementById('tl-region-status');
   if (!statusEl) return;
-  if (customMsg) {
-    statusEl.textContent = customMsg;
+  if (msg) {
+    statusEl.textContent = msg;
     return;
   }
-  if (loadedAreas.length === 0) {
-    statusEl.textContent = 'Click any spot on the map or pick a sub-area to load flights.';
+  const activeNames = REGIONS.filter((r) => activeRegionIds.has(r.id)).map((r) => r.label);
+  const parts = [];
+  if (activeNames.length > 0) parts.push(activeNames.join(', '));
+  if (customPoints.length > 0) parts.push(`${customPoints.length} spot(s)`);
+  if (parts.length === 0) {
+    statusEl.textContent = 'Toggle a tab or click the map to load flights';
   } else {
-    const areaNames = loadedAreas.map((a) => a.label).slice(-3).join(', ');
-    statusEl.textContent = `${flights.length} flights • Areas: ${areaNames}`;
+    statusEl.textContent = `${flights.length} flights • ${parts.join(' + ')}`;
   }
 }
 
-function clearLoadedFlightsAndAreas() {
-  flights = [];
-  loadedAreas = [];
-  selectedFlight = null;
-  syncPlaneSymbolLayer();
-  syncFlightPathsLayer();
-  if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
-
-  const callsignEl = document.getElementById('flight-callsign');
-  const detailsEl = document.getElementById('flight-details');
-  const atcBtn = document.getElementById('liveatc-btn');
-  const clearBtn = document.getElementById('clear-3d-btn');
-
-  if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) {
-    detailsEl.textContent = 'Click any continent or sub-area on the map to load flights there.';
-  }
-  if (atcBtn) atcBtn.classList.add('hidden');
-  if (clearBtn) clearBtn.classList.add('hidden');
-
-  updateAreaStatusText();
-  map.triggerRepaint();
+function syncRegionButtonStyles() {
+  REGIONS.forEach((region) => {
+    const btn = document.getElementById(`tl-region-${region.id}`);
+    if (!btn) return;
+    const isOn = activeRegionIds.has(region.id);
+    btn.style.background = isOn ? '#0284c7' : 'rgba(30, 41, 59, 0.85)';
+    btn.style.borderColor = isOn ? '#38bdf8' : 'rgba(148, 163, 184, 0.3)';
+    btn.style.color = isOn ? '#ffffff' : '#e2e8f0';
+  });
 }
 
-function ensureControlsUi() {
-  const detailsEl = document.getElementById('flight-details');
-  const host = detailsEl?.parentElement;
-  if (!host || document.getElementById('fr24-search-wrap')) return;
+function ensureTopLeftRegionUi() {
+  if (document.getElementById('tl-region-panel')) return;
 
-  const wrap = document.createElement('div');
-  wrap.id = 'fr24-search-wrap';
-  wrap.style.marginTop = '8px';
-  wrap.style.marginBottom = '4px';
+  const panel = document.createElement('div');
+  panel.id = 'tl-region-panel';
+  panel.style.position = 'fixed';
+  panel.style.top = '14px';
+  panel.style.left = '14px';
+  panel.style.zIndex = '30';
+  panel.style.maxWidth = '290px';
+  panel.style.padding = '9px 10px';
+  panel.style.borderRadius = '10px';
+  panel.style.background = 'rgba(15, 23, 42, 0.86)';
+  panel.style.backdropFilter = 'blur(8px)';
+  panel.style.border = '1px solid rgba(148, 163, 184, 0.25)';
+  panel.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
+  panel.style.color = '#f8fafc';
+  panel.style.fontFamily = 'system-ui, -apple-system, sans-serif';
 
-  const presetButtonsHtml = SUB_AREAS.map(
-    (area) => `
+  const buttonsHtml = REGIONS.map(
+    (r) => `
       <button
+        id="tl-region-${escapeHtml(r.id)}"
         type="button"
-        class="fr24-area-btn"
-        data-lat="${area.lat}"
-        data-lon="${area.lon}"
-        data-dist="${area.dist}"
-        data-zoom="${area.zoom}"
-        data-label="${escapeHtml(area.label)}"
-        style="padding:4px 7px;border-radius:6px;border:1px solid rgba(56,189,248,0.35);background:rgba(30,41,59,0.85);color:#e2e8f0;font-size:11px;cursor:pointer;"
-      >${escapeHtml(area.label)}</button>
+        data-region-id="${escapeHtml(r.id)}"
+        style="padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.85);color:#e2e8f0;font-size:11px;font-weight:600;cursor:pointer;transition:all 0.15s ease;"
+      >${escapeHtml(r.label)}</button>
     `
   ).join('');
 
-  wrap.innerHTML = `
-    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">
-      ${presetButtonsHtml}
+  panel.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Regions &amp; Hubs</span>
       <button
-        id="fr24-clear-areas-btn"
+        id="tl-region-clear"
         type="button"
-        style="padding:4px 7px;border-radius:6px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:11px;cursor:pointer;"
-      >Clear Areas</button>
+        style="padding:2px 6px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:10px;cursor:pointer;"
+      >Clear All</button>
     </div>
-    <div style="display:flex;gap:6px;">
-      <input
-        id="fr24-search-input"
-        type="text"
-        placeholder="Search callsign / ICAO..."
-        style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:12px;outline:none;"
-      />
-      <button
-        id="fr24-search-btn"
-        type="button"
-        style="padding:6px 10px;border-radius:7px;border:none;background:#0284c7;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;"
-      >Find</button>
+    <div style="display:flex;flex-wrap:wrap;gap:5px;">
+      ${buttonsHtml}
     </div>
-    <div id="fr24-search-status" style="margin-top:4px;font-size:11px;color:#94a3b8;"></div>
+    <div id="tl-region-status" style="margin-top:6px;font-size:11px;color:#94a3b8;line-height:1.35;"></div>
   `;
 
-  if (detailsEl) {
-    host.insertBefore(wrap, detailsEl);
-  } else {
-    host.appendChild(wrap);
-  }
+  document.body.appendChild(panel);
 
-  wrap.querySelectorAll('.fr24-area-btn').forEach((btn) => {
+  panel.querySelectorAll('[data-region-id]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const lat = Number(btn.getAttribute('data-lat'));
-      const lon = Number(btn.getAttribute('data-lon'));
-      const dist = Number(btn.getAttribute('data-dist')) || 250;
-      const zoom = Number(btn.getAttribute('data-zoom')) || 5.5;
-      const label = btn.getAttribute('data-label') || 'Area';
+      const regionId = btn.getAttribute('data-region-id');
+      const region = REGIONS.find((r) => r.id === regionId);
+      if (!region) return;
 
-      map.flyTo({ center: [lon, lat], zoom, duration: 900 });
-      loadAreaFlights(lat, lon, dist, label, true);
+      if (activeRegionIds.has(region.id)) {
+        activeRegionIds.delete(region.id);
+        flights = flights.filter((f) => f.regionId !== region.id);
+        if (selectedFlight && selectedFlight.regionId === region.id) {
+          clearSelectedFlight();
+        }
+        syncPlaneSymbolLayer();
+        syncRegionButtonStyles();
+        updateTopLeftStatus();
+      } else {
+        activeRegionIds.add(region.id);
+        syncRegionButtonStyles();
+        map.flyTo({ center: region.center, zoom: region.zoom, duration: 850 });
+        fetchPointsForSource(region.hubs, region.id, region.label);
+      }
     });
   });
 
-  document.getElementById('fr24-clear-areas-btn')?.addEventListener('click', (e) => {
+  document.getElementById('tl-region-clear')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    clearLoadedFlightsAndAreas();
+    activeRegionIds.clear();
+    customPoints = [];
+    flights = [];
+    clearSelectedFlight();
+    syncPlaneSymbolLayer();
+    syncRegionButtonStyles();
+    updateTopLeftStatus();
   });
 
-  const input = document.getElementById('fr24-search-input');
-  const btn = document.getElementById('fr24-search-btn');
-
-  const runSearch = () => {
-    const q = String(input?.value || '').trim().toLowerCase();
-    if (!q) {
-      updateAreaStatusText();
-      return;
-    }
-
-    const match = flights.find(
-      (f) =>
-        f.callsign.toLowerCase().includes(q) ||
-        f.hex.toLowerCase().includes(q) ||
-        f.reg.toLowerCase().includes(q)
-    );
-
-    if (match) {
-      updateAreaStatusText(`Tracking ${match.callsign} (${match.hex})`);
-      selectFlight(match);
-    } else {
-      updateAreaStatusText(`No loaded flight matching "${input.value.trim()}"`);
-    }
-  };
-
-  btn?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    runSearch();
-  });
-
-  input?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      runSearch();
-    }
-  });
-
-  updateAreaStatusText();
+  syncRegionButtonStyles();
+  updateTopLeftStatus();
 }
 
 function updateFlightHud(flight, currentPos) {
-  ensureControlsUi();
-
   const scaledAlt = getScaledModelAltitudeMeters(flight);
   const realAltFt = Math.round(flight.alt / FEET_TO_METERS);
   const routeInfo = getFlightProgressAndRoute(flight, currentPos);
@@ -938,11 +992,11 @@ function stepLiveMotion(nowMs) {
   requestAnimationFrame(stepLiveMotion);
 }
 
-function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
+function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 'custom') {
   if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
 
   const normalized = incomingFlights
-    .map((raw) => normalizeFlight(raw, fetchedAtMs))
+    .map((raw) => normalizeFlight(raw, fetchedAtMs, regionId))
     .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
 
   if (normalized.length === 0) return;
@@ -954,6 +1008,7 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
     if (existing) {
       f.originIcao = existing.originIcao || f.originIcao;
       f.destinationIcao = existing.destinationIcao || f.destinationIcao;
+      f.regionId = existing.regionId || f.regionId;
     }
     byId.set(f.id, f);
   });
@@ -970,7 +1025,7 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
 
   flights = merged;
   syncPlaneSymbolLayer();
-  updateAreaStatusText();
+  updateTopLeftStatus();
 
   if (selectedFlight) {
     const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
@@ -988,62 +1043,60 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   }
 }
 
-async function loadAreaFlights(lat, lon, dist = 250, label = '', recordArea = true) {
-  if (!styleReady || isFetchingArea) return;
-  isFetchingArea = true;
-
-  const areaLabel = label || `${lat.toFixed(1)}°, ${lon.toFixed(1)}°`;
-  updateAreaStatusText(`Loading ${areaLabel}...`);
+async function fetchPointsForSource(points, regionId, labelText) {
+  if (!styleReady || isFetching || !Array.isArray(points) || points.length === 0) return;
+  isFetching = true;
+  updateTopLeftStatus(`Loading ${labelText}...`);
 
   try {
-    const params = new URLSearchParams({
-      lat: lat.toFixed(3),
-      lon: lon.toFixed(3),
-      dist: String(dist)
-    });
-
-    const res = await fetch(`/api/flights?${params.toString()}`, {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(9500)
-    });
-    if (!res.ok) {
-      throw new Error(`Flights API HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    if (recordArea) {
-      const exists = loadedAreas.some(
-        (a) => haversineMeters(a.lat, a.lon, lat, lon) < 120000
-      );
-      if (!exists) {
-        loadedAreas.push({ lat, lon, dist, label: areaLabel });
+    const collected = [];
+    for (const pt of points) {
+      const params = new URLSearchParams({
+        lat: Number(pt.lat).toFixed(3),
+        lon: Number(pt.lon).toFixed(3),
+        dist: String(pt.dist || 250)
+      });
+      const res = await fetch(`/api/flights?${params.toString()}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(9500)
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (Array.isArray(data?.ac)) {
+        collected.push(...data.ac);
       }
     }
 
-    if (Array.isArray(data?.ac) && data.ac.length > 0) {
-      mergeFlightsData(data.ac, Number(data.fetchedAt) || Date.now());
+    if (collected.length > 0) {
+      mergeFlightsData(collected, Date.now(), regionId);
     } else {
-      updateAreaStatusText(`No flights found around ${areaLabel}`);
+      updateTopLeftStatus(`No flights found for ${labelText}`);
     }
   } catch (err) {
-    console.warn('Area ADS-B fetch failed:', err.message);
-    updateAreaStatusText(`Failed to load ${areaLabel}`);
+    console.warn('Region/point fetch failed:', err.message);
+    updateTopLeftStatus(`Error loading ${labelText}`);
   } finally {
-    isFetchingArea = false;
+    isFetching = false;
   }
 }
 
-async function refreshLoadedAreas() {
-  if (loadedAreas.length === 0 || !styleReady) return;
-  for (const area of loadedAreas.slice(-3)) {
-    await loadAreaFlights(area.lat, area.lon, area.dist, area.label, false);
+async function refreshActiveSources() {
+  if (!styleReady || isFetching) return;
+
+  for (const region of REGIONS) {
+    if (activeRegionIds.has(region.id)) {
+      await fetchPointsForSource(region.hubs, region.id, region.label);
+    }
+  }
+
+  for (const pt of customPoints.slice(-3)) {
+    await fetchPointsForSource([pt], 'custom', pt.label);
   }
 }
 
 map.on('click', (e) => {
   if (!styleReady) return;
 
-  // If user clicked directly on a plane icon, select that plane instead of loading a new area
   const planeFeatures = map.queryRenderedFeatures(e.point, {
     layers: ['live-planes-layer']
   });
@@ -1058,12 +1111,17 @@ map.on('click', (e) => {
 
   const { lng, lat } = e.lngLat;
   const distNm = map.getZoom() > 6 ? 150 : 250;
-  loadAreaFlights(lat, lng, distNm, `${lat.toFixed(1)}°, ${lng.toFixed(1)}°`, true);
+  const label = `${lat.toFixed(1)}°, ${lng.toFixed(1)}°`;
+  const exists = customPoints.some((p) => haversineMeters(p.lat, p.lon, lat, lng) < 120000);
+  if (!exists) {
+    customPoints.push({ lat, lon: lng, dist: distNm, label });
+  }
+  fetchPointsForSource([{ lat, lon: lng, dist: distNm }], 'custom', label);
 });
 
 map.on('style.load', () => {
   styleReady = true;
-  ensureControlsUi();
+  ensureTopLeftRegionUi();
 
   const planeImg = createPlaneSilhouetteImageData(64);
   if (!map.hasImage('fr24-plane-icon')) {
@@ -1149,7 +1207,7 @@ map.on('style.load', () => {
   syncFlightPathsLayer();
 
   if (!livePollTimer) {
-    livePollTimer = setInterval(refreshLoadedAreas, LIVE_POLL_INTERVAL_MS);
+    livePollTimer = setInterval(refreshActiveSources, LIVE_POLL_INTERVAL_MS);
   }
 });
 
