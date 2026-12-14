@@ -12,8 +12,95 @@ if (!mapboxgl.accessToken) {
   console.error('window.MAPBOX_TOKEN is empty. Check config.js.');
 }
 
-// Adjust by 0, 90, -90, or 180 if your .glb nose points along a different local axis
+// Adjust by 0, 90, -90, or 180 if your base .glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
+
+// Per-model offsets (in degrees) relative to MODEL_NOSE_OFFSET_DEG.
+// +90 rotates models that face right back to match forward nose alignment.
+const MODEL_NOSE_OFFSETS = {
+  a320: 0,
+  a340: 90,
+  a350: 90,
+  a380: 90,
+  b737: 90,
+  b787: 90,
+  b777: 90,
+  b747: 90,
+  regional: 90,
+  cessna: 90
+};
+
+function getModelNoseOffsetDeg(modelKey) {
+  const key = String(modelKey || 'a320').toLowerCase();
+  const extra = Number(MODEL_NOSE_OFFSETS[key] ?? 0);
+  return MODEL_NOSE_OFFSET_DEG + (Number.isFinite(extra) ? extra : 0);
+}
+
+const MODEL_ATTRIBUTIONS = [
+  {
+    title: 'Airbus A350-1000',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pAUoo',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'Airbus A340-300',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pAUow',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'A380 model free',
+    creator: 'Kitttyyuuuuuuuuhhh',
+    url: 'https://skfb.ly/pv8NM',
+    license: 'CC BY 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by/4.0/'
+  },
+  {
+    title: 'B737-800 Model',
+    creator: 'hakai315',
+    url: 'https://skfb.ly/oSG9Q',
+    license: 'CC BY 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by/4.0/'
+  },
+  {
+    title: 'Boeing 747-8F',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pAMnU',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'Boeing 787-9',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pAUtx',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'Emirates Boeing 777-200',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pARtT',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'Embraer ERJ-135',
+    creator: 'OUTPISTON',
+    url: 'https://skfb.ly/pBIMq',
+    license: 'CC BY-NC-SA 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by-nc-sa/4.0/'
+  },
+  {
+    title: 'Piper PA-28 Cherokee - General Aviation Aircraft',
+    creator: 'INGSOC1984',
+    url: 'https://skfb.ly/pFwzC',
+    license: 'CC BY 4.0',
+    licenseUrl: 'http://creativecommons.org/licenses/by/4.0/'
+  }
+];
 
 // Camera presets
 const TAIL_ZOOM = 15.2;
@@ -30,9 +117,7 @@ const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
 
-// Scaled altitude range: touches 0m when real aircraft is on ground / landing (~<= 25m / ~80ft)
-const MAX_SCALED_ALT_M = 1600;
-const REFERENCE_MAX_REAL_ALT_M = 12500;
+// Ground threshold (~<= 25m / ~80ft)
 const GROUND_THRESHOLD_M = 25;
 
 const routeLookupCache = new Map();
@@ -43,7 +128,7 @@ const MODEL_FILES = {
   a340: './models/a340.glb',
   a350: './models/a350.glb',
   a380: './models/a350.glb',
-  b737: './models/a320.glb',
+  b737: './models/b787.glb',
   b787: './models/b787.glb',
   b777: './models/b777.glb',
   b747: './models/b747.glb',
@@ -358,7 +443,6 @@ let routeToQuery = '';
 let modelFilterQuery = '';
 let modelPresetSelect = 'ALL';
 let isResolvingRoutes = false;
-let matchedRouteFlightIds = new Set();
 
 function formatAltitudePair(altMeters) {
   const m = Math.max(0, Math.round(Number(altMeters) || 0));
@@ -541,11 +625,11 @@ function computeFlightState(flight) {
   return { lng: pos.lng, lat: pos.lat, alt: liveAlt };
 }
 
+// 3D model elevation equals the plane's altitude (0m when on ground / landing)
 function getScaledModelAltitudeMeters(stateOrFlight) {
   const realAlt = Math.max(0, Number(stateOrFlight?.alt ?? 0));
-  if (realAlt <= GROUND_THRESHOLD_M) return 0;
-  const ratio = Math.min(1, realAlt / REFERENCE_MAX_REAL_ALT_M);
-  return Math.round(ratio * MAX_SCALED_ALT_M);
+  if (stateOrFlight?.onGround || realAlt <= GROUND_THRESHOLD_M) return 0;
+  return Math.round(realAlt);
 }
 
 function getFlightProgressAndRoute(flight, currentPos) {
@@ -837,24 +921,29 @@ function dockInfoBoxBottomLeft() {
 
 function getEffectiveCameraValues(flight) {
   const heading = Number(flight?.heading ?? 0);
+  const altMeters = Math.max(0, Number(flight?.alt ?? 0));
+  const altFactor = clampVal(altMeters / 12000, 0, 1);
+  const dynamicTailZoom = TAIL_ZOOM - altFactor * 1.8;
+  const dynamicTailPitch = TAIL_PITCH - altFactor * 12;
+
   if (cameraMode === 'free') {
     return {
-      zoom: clampVal(freeCamState.zoom, 11, 18.5),
+      zoom: clampVal(freeCamState.zoom, 10.5, 18.5),
       bearing: normalizeBearingDeg(freeCamState.bearing),
       pitch: clampVal(freeCamState.pitch, 0, 82)
     };
   }
   if (cameraMode === 'underbody') {
     return {
-      zoom: UNDERBODY_ZOOM,
+      zoom: clampVal(UNDERBODY_ZOOM - altFactor * 1.5, 11, 18.5),
       bearing: normalizeBearingDeg(heading + UNDERBODY_SIDE_ANGLE_DEG),
       pitch: UNDERBODY_PITCH
     };
   }
   return {
-    zoom: clampVal(TAIL_ZOOM + tailOffsets.zoomDelta, 11, 18.5),
+    zoom: clampVal(dynamicTailZoom + tailOffsets.zoomDelta, 10.5, 18.5),
     bearing: normalizeBearingDeg(heading + tailOffsets.dirDeltaDeg),
-    pitch: clampVal(TAIL_PITCH + tailOffsets.angleDeltaDeg, 0, 82)
+    pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 82)
   };
 }
 
@@ -883,7 +972,7 @@ function syncCameraSliderUI() {
   } else if (cameraMode === 'free') {
     if (hInput) { hInput.min = '11.5'; hInput.max = '18.0'; hInput.step = '0.1'; hInput.value = String(freeCamState.zoom.toFixed(1)); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
-    if (aInput) { aInput.min = '0'; aInput.max = '80'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
+    if (aInput) { dInput.min = '0'; dInput.max = '80'; dInput.step = '1'; dInput.value = String(freeCamState.pitch); }
     if (hVal) hVal.textContent = `z${freeCamState.zoom.toFixed(1)}`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
@@ -953,7 +1042,8 @@ function loadRawGltfTemplate(url) {
           const size = new THREE.Vector3();
           box.getSize(size);
           const maxDim = Math.max(size.x, size.y, size.z) || 1;
-          root.scale.setScalar(45 / maxDim);
+          const normScale = 45 / maxDim;
+          root.scale.setScalar(normScale);
           resolve(root);
         } catch {
           resolve(null);
@@ -1049,18 +1139,20 @@ const plane3DLayer = {
 
     try {
       const liveState = computeFlightState(selectedFlight);
-      const scaledAlt = getScaledModelAltitudeMeters(liveState);
+      const modelAltMeters = getScaledModelAltitudeMeters(liveState);
       const mercator = mapboxgl.MercatorCoordinate.fromLngLat(
         [liveState.lng, liveState.lat],
-        scaledAlt
+        modelAltMeters
       );
       const scale = mercator.meterInMercatorCoordinateUnits() * 14;
 
+      const activeModelKey =
+        this.activeMeshKey?.split(':')[1] || resolveModelKey(selectedFlight.aircraftType);
       const compassYawRad = THREE.MathUtils.degToRad(
-        -(selectedFlight.heading + MODEL_NOSE_OFFSET_DEG)
+        -(selectedFlight.heading + getModelNoseOffsetDeg(activeModelKey))
       );
       const climbPitchRad =
-        scaledAlt <= 0
+        modelAltMeters <= 0
           ? 0
           : THREE.MathUtils.clamp(((selectedFlight.verticalRateFpm || 0) / 3000) * 0.12, -0.16, 0.16);
 
@@ -1169,8 +1261,6 @@ async function resolveRoutesForAirportSearch() {
     );
   } finally {
     isResolvingRoutes = false;
-    const matchedNow = getFilteredFlights();
-    matchedRouteFlightIds = new Set(matchedNow.map((f) => f.id));
     syncPlaneSymbolLayer();
     renderSearchMatchesList();
     updateTopRightStatus();
@@ -1206,6 +1296,126 @@ function updateTopRightStatus(msg = '') {
     statusEl.textContent = `Select a region or click the map${pauseText}`;
   } else {
     statusEl.textContent = `${countText}${sourceParts.length ? ` • ${sourceParts.join(' + ')}` : ''}${pauseText}`;
+  }
+}
+
+function setAttributesDrawerOpen(isOpen) {
+  const drawer = document.getElementById('attributes-side-drawer');
+  if (!drawer) return;
+  drawer.style.transform = isOpen ? 'translateX(0)' : 'translateX(100%)';
+}
+
+function toggleAttributesDrawer() {
+  const drawer = document.getElementById('attributes-side-drawer');
+  if (!drawer) return;
+  const currentlyOpen =
+    drawer.style.transform === 'translateX(0px)' || drawer.style.transform === 'translateX(0)';
+  setAttributesDrawerOpen(!currentlyOpen);
+}
+
+function ensureAttributesSideDrawer() {
+  if (!document.getElementById('attributes-trigger-btn')) {
+    const trigger = document.createElement('button');
+    trigger.id = 'attributes-trigger-btn';
+    trigger.type = 'button';
+    trigger.textContent = 'Attributes';
+    trigger.style.cssText = [
+      'position:fixed',
+      'bottom:14px',
+      'right:14px',
+      'z-index:36',
+      'padding:4px 9px',
+      'border-radius:6px',
+      'border:1px solid rgba(148,163,184,0.28)',
+      'background:rgba(15,23,42,0.88)',
+      'backdrop-filter:blur(8px)',
+      'color:#94a3b8',
+      'font-size:11px',
+      'font-weight:600',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'cursor:pointer',
+      'box-shadow:0 4px 14px rgba(0,0,0,0.3)'
+    ].join(';');
+
+    trigger.addEventListener('mouseenter', () => {
+      trigger.style.color = '#38bdf8';
+      trigger.style.borderColor = 'rgba(56,189,248,0.5)';
+    });
+    trigger.addEventListener('mouseleave', () => {
+      trigger.style.color = '#94a3b8';
+      trigger.style.borderColor = 'rgba(148,163,184,0.28)';
+    });
+    trigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleAttributesDrawer();
+    });
+
+    document.body.appendChild(trigger);
+  }
+
+  if (!document.getElementById('attributes-side-drawer')) {
+    const itemsHtml = MODEL_ATTRIBUTIONS.map(
+      (item) => `
+        <div style="padding:8px 10px;border-radius:8px;background:rgba(30,41,59,0.75);border:1px solid rgba(148,163,184,0.2);">
+          <div style="font-size:12px;font-weight:700;color:#f8fafc;">
+            <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;text-decoration:none;">"${escapeHtml(item.title)}"</a>
+            <span style="font-weight:500;color:#cbd5e1;"> by ${escapeHtml(item.creator)}</span>
+          </div>
+          <div style="margin-top:3px;font-size:11px;color:#94a3b8;">
+            Licensed under
+            <a href="${escapeHtml(item.licenseUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;text-decoration:underline;">${escapeHtml(item.license)}</a>
+          </div>
+        </div>
+      `
+    ).join('');
+
+    const drawer = document.createElement('aside');
+    drawer.id = 'attributes-side-drawer';
+    drawer.setAttribute('aria-label', 'Model Attributions');
+    drawer.style.cssText = [
+      'position:fixed',
+      'top:0',
+      'right:0',
+      'height:100vh',
+      'width:340px',
+      'max-width:92vw',
+      'z-index:50',
+      'background:rgba(15,23,42,0.96)',
+      'backdrop-filter:blur(12px)',
+      'border-left:1px solid rgba(148,163,184,0.25)',
+      'box-shadow:-12px 0 32px rgba(0,0,0,0.45)',
+      'color:#f8fafc',
+      'font-family:system-ui,-apple-system,sans-serif',
+      'display:flex',
+      'flex-direction:column',
+      'transform:translateX(100%)',
+      'transition:transform 0.22s ease',
+      'pointer-events:auto'
+    ].join(';');
+
+    drawer.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 14px 10px;border-bottom:1px solid rgba(148,163,184,0.2);">
+        <div>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">3D Assets &amp; Licenses</div>
+          <h2 style="margin:2px 0 0;font-size:15px;font-weight:700;color:#f8fafc;">Model Attributions</h2>
+        </div>
+        <button id="attributes-close-btn" type="button" aria-label="Close attributions" style="padding:4px 8px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;">✕</button>
+      </div>
+
+      <div style="padding:10px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;flex:1;">
+        <p style="margin:0 0 2px;font-size:11px;color:#94a3b8;line-height:1.4;">
+          Aircraft 3D models sourced from Sketchfab under Creative Commons licenses:
+        </p>
+        ${itemsHtml}
+      </div>
+    `;
+
+    document.body.appendChild(drawer);
+
+    document.getElementById('attributes-close-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setAttributesDrawerOpen(false);
+    });
   }
 }
 
@@ -1284,12 +1494,11 @@ function ensureTopRightRegionDropdown() {
           style="width:100%;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
         >
           <option value="ALL">All Models</option>
-          <option value="A380">Airbus A380</option>
-          <option value="A350">Airbus A350</option>
-          <option value="B787">Boeing 787</option>
+          <option value="A350">Airbus A350/A380</option>
+          <option value="A340">Airbus A340</option>
+          <option value="B787">Boeing 787/737</option>
           <option value="B777">Boeing 777</option>
           <option value="B747">Boeing 747</option>
-          <option value="B737">Boeing 737</option>
           <option value="A320">Airbus A320/Neo</option>
           <option value="HEAVY">All Widebodies</option>
           <option value="REGIONAL">Regional Jets</option>
@@ -1383,7 +1592,6 @@ function ensureTopRightRegionDropdown() {
     routeToQuery = '';
     modelFilterQuery = '';
     modelPresetSelect = 'ALL';
-    matchedRouteFlightIds.clear();
     const fromEl = document.getElementById('route-from-input');
     const toEl = document.getElementById('route-to-input');
     const searchEl = document.getElementById('model-search-input');
@@ -1513,6 +1721,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     document.getElementById('route-from-input')?.focus();
   } else if (e.key === 'Escape') {
+    setAttributesDrawerOpen(false);
     if (selectedFlight) clearSelectedFlight();
   } else if ((e.key === 'r' || e.key === 'R') && !isTyping) {
     refreshActiveSources(true);
@@ -1580,7 +1789,7 @@ function updateFlightHud(flight, currentState) {
   dockInfoBoxBottomLeft();
   dockCompassNextToInfoBox();
 
-  const scaledAlt = getScaledModelAltitudeMeters(currentState);
+  const modelAltMeters = getScaledModelAltitudeMeters(currentState);
   const vRate = flight.verticalRateFpm || 0;
   const vRateLabel =
     currentState.alt <= GROUND_THRESHOLD_M
@@ -1641,7 +1850,7 @@ function updateFlightHud(flight, currentState) {
           <div><b>Maker:</b> ${escapeHtml(acDetails.maker)} &nbsp;|&nbsp; <b>Model:</b> ${escapeHtml(acDetails.model)}</div>
           <div><b>Type:</b> ${escapeHtml(acDetails.code)} &nbsp;|&nbsp; <b>Mesh:</b> ${escapeHtml(modelKey)}.glb</div>
           <div><b>Reg:</b> ${escapeHtml(flight.reg)} &nbsp;|&nbsp; <b>ICAO:</b> ${escapeHtml(flight.hex)}</div>
-          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${scaledAlt}m` : ''}</div>
+          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${modelAltMeters}m` : ''}</div>
           <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${escapeHtml(formatSpeedLabel(flight.speedKnots))} • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
@@ -1715,7 +1924,7 @@ function updateAircraftCamera(flight, liveState, force = false) {
   if (!force && now - lastCamUpdateMs < 50) return;
   lastCamUpdateMs = now;
 
-  const camVals = getEffectiveCameraValues(flight);
+  const camVals = getEffectiveCameraValues({ ...flight, alt: liveState.alt });
 
   isProgrammaticCameraMove = true;
   try {
@@ -1984,6 +2193,7 @@ map.on('click', (e) => {
 map.on('style.load', () => {
   styleReady = true;
   ensureTopRightRegionDropdown();
+  ensureAttributesSideDrawer();
   dockInfoBoxBottomLeft();
   dockCompassNextToInfoBox();
 
