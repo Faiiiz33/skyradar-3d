@@ -15,7 +15,7 @@ if (!mapboxgl.accessToken) {
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Live polling & performance settings
-const LIVE_POLL_INTERVAL_MS = 20000;
+const LIVE_POLL_INTERVAL_MS = 12000;
 const MAX_LIVE_MARKERS = 60;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
@@ -107,13 +107,12 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim();
   const reg = raw.r ? String(raw.r).trim() : '';
 
-  // Deterministic pseudo-departure offset per hex so each active flight has a consistent departure & ETA window
   let hash = 0;
   for (let i = 0; i < hex.length; i++) {
     hash = (hash * 31 + hex.charCodeAt(i)) % 100000;
   }
-  const elapsedAssumedSec = 900 + (hash % 5400); // 15m to 105m since departure
-  const remainingAssumedSec = 900 + ((hash * 7) % 5400); // 15m to 105m until ETA
+  const elapsedAssumedSec = 900 + (hash % 5400);
+  const remainingAssumedSec = 900 + ((hash * 7) % 5400);
 
   return {
     id: hex,
@@ -716,17 +715,30 @@ function stepLiveMotion(nowMs) {
   requestAnimationFrame(stepLiveMotion);
 }
 
-function setGlobalFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
+function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
 
   const normalized = incomingFlights
     .map((raw) => normalizeFlight(raw, fetchedAtMs))
-    .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat))
-    .slice(0, MAX_LIVE_MARKERS);
+    .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
 
   if (normalized.length === 0) return;
 
-  flights = normalized;
+  const byId = new Map();
+  flights.forEach((f) => byId.set(f.id, f));
+  normalized.forEach((f) => byId.set(f.id, f));
+
+  let merged = Array.from(byId.values());
+  if (merged.length > MAX_LIVE_MARKERS) {
+    const selectedId = selectedFlight?.id;
+    const selectedItem = selectedId ? byId.get(selectedId) : null;
+    merged = merged.slice(merged.length - MAX_LIVE_MARKERS);
+    if (selectedItem && !merged.some((f) => f.id === selectedId)) {
+      merged[merged.length - 1] = selectedItem;
+    }
+  }
+
+  flights = merged;
   syncFlightMarkers(flights);
 
   if (selectedFlight) {
@@ -752,7 +764,7 @@ async function fetchLiveFlights() {
   try {
     const res = await fetch('/api/flights', {
       cache: 'no-store',
-      signal: AbortSignal.timeout(9000)
+      signal: AbortSignal.timeout(9500)
     });
     if (!res.ok) {
       throw new Error(`Flights API HTTP ${res.status}`);
@@ -766,7 +778,7 @@ async function fetchLiveFlights() {
     );
 
     if (liveItems.length > 0) {
-      setGlobalFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
+      mergeFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
     }
   } catch (err) {
     console.warn('Live ADS-B feed unavailable:', err.message);

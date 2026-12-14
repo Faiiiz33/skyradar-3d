@@ -1,3 +1,13 @@
+const HUBS = [
+  { name: 'west-africa', lat: 9.007, lon: 7.263, dist: 250 },
+  { name: 'europe', lat: 50.5, lon: 8.5, dist: 250 },
+  { name: 'middle-east', lat: 25.2, lon: 55.3, dist: 250 },
+  { name: 'us-east', lat: 40.6, lon: -73.8, dist: 250 },
+  { name: 'east-asia', lat: 35.6, lon: 139.7, dist: 250 }
+];
+
+let hubCursor = 0;
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-store');
@@ -6,15 +16,15 @@ export default async function handler(req, res) {
     'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
-  const hubs = [
-    { name: 'west-africa', lat: 9.007, lon: 7.263, dist: 250 },
-    { name: 'europe', lat: 50.5, lon: 8.5, dist: 250 },
-    { name: 'middle-east', lat: 25.2, lon: 55.3, dist: 250 },
-    { name: 'us-east', lat: 40.6, lon: -73.8, dist: 250 },
-    { name: 'east-asia', lat: 35.6, lon: 139.7, dist: 250 }
+  const startIndex = hubCursor % HUBS.length;
+  hubCursor = (hubCursor + 1) % HUBS.length;
+
+  const orderedHubs = [
+    ...HUBS.slice(startIndex),
+    ...HUBS.slice(0, startIndex)
   ];
 
-  async function fetchHub(hub) {
+  for (const hub of orderedHubs) {
     const urls = [
       `https://api.adsb.lol/v2/point/${hub.lat}/${hub.lon}/${hub.dist}`,
       `https://opendata.adsb.fi/api/v3/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.dist}`
@@ -24,16 +34,16 @@ export default async function handler(req, res) {
       try {
         const response = await fetch(url, {
           headers,
-          signal: AbortSignal.timeout(3500)
+          signal: AbortSignal.timeout(6500)
         });
         if (!response.ok) continue;
 
         const data = await response.json();
         if (!Array.isArray(data?.ac)) continue;
 
-        return data.ac
+        const ac = data.ac
           .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
-          .slice(0, 16)
+          .slice(0, 25)
           .map((item) => ({
             hex: item.hex,
             flight: item.flight,
@@ -48,33 +58,19 @@ export default async function handler(req, res) {
             baro_rate: item.baro_rate,
             squawk: item.squawk
           }));
+
+        if (ac.length > 0) {
+          return res.status(200).json({
+            hub: hub.name,
+            ac,
+            fetchedAt: Date.now()
+          });
+        }
       } catch {
-        // Try backup source for this hub
+        // Try backup source or next hub
       }
     }
-    return [];
   }
 
-  const hubLists = await Promise.all(hubs.map(fetchHub));
-
-  const seenHex = new Set();
-  const balanced = [];
-  const maxPerHub = Math.max(...hubLists.map((list) => list.length), 0);
-
-  for (let i = 0; i < maxPerHub && balanced.length < 60; i++) {
-    for (let h = 0; h < hubLists.length && balanced.length < 60; h++) {
-      const item = hubLists[h][i];
-      if (!item) continue;
-      const key = String(item.hex || `${item.lat}_${item.lon}_${item.flight || ''}`).trim();
-      if (seenHex.has(key)) continue;
-      seenHex.add(key);
-      balanced.push(item);
-    }
-  }
-
-  if (balanced.length === 0) {
-    return res.status(502).json({ error: 'All live ADS-B upstream feeds unavailable' });
-  }
-
-  return res.status(200).json({ ac: balanced, fetchedAt: Date.now() });
+  return res.status(503).json({ error: 'ADS-B upstream temporarily busy' });
 }
