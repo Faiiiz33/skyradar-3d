@@ -16,26 +16,7 @@ function formatFetchError(step, err) {
   };
 }
 
-async function fetchTokenWithRetry(body, retries = 1) {
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    try {
-      return await fetch(TOKEN_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-        signal: AbortSignal.timeout(20_000),
-      });
-    } catch (err) {
-      const isTimeout = err?.name === 'TimeoutError' || err?.code === 23;
-      if (!isTimeout || attempt === retries) {
-        err.step = 'token';
-        throw err;
-      }
-    }
-  }
-}
-
-async function getAccessToken() {
+async function tryGetAccessToken() {
   const now = Date.now();
   if (cachedToken && now < tokenExpiresAt - 60_000) {
     return cachedToken;
@@ -45,9 +26,7 @@ async function getAccessToken() {
   const clientSecret = process.env.OPENSKY_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
-    const missingErr = new Error('Missing OPENSKY_CLIENT_ID or OPENSKY_CLIENT_SECRET');
-    missingErr.step = 'config';
-    throw missingErr;
+    return null;
   }
 
   const body = new URLSearchParams({
@@ -56,19 +35,29 @@ async function getAccessToken() {
     client_secret: clientSecret,
   });
 
-  const res = await fetchTokenWithRetry(body, 1);
+  try {
+    const res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+      signal: AbortSignal.timeout(6_000),
+    });
 
-  if (!res.ok) {
-    const text = await res.text();
-    const authErr = new Error(`OpenSky OAuth token error: ${res.status} — ${text}`);
-    authErr.step = 'token';
-    throw authErr;
+    if (!res.ok) {
+      return null;
+    }
+
+    const data = await res.json();
+    if (!data?.access_token) {
+      return null;
+    }
+
+    cachedToken = data.access_token;
+    tokenExpiresAt = now + (data.expires_in || 1800) * 1000;
+    return cachedToken;
+  } catch {
+    return null;
   }
-
-  const data = await res.json();
-  cachedToken = data.access_token;
-  tokenExpiresAt = now + (data.expires_in || 1800) * 1000;
-  return cachedToken;
 }
 
 export default async function handler(req, res) {
@@ -101,7 +90,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    const token = await getAccessToken();
+    const token = await tryGetAccessToken();
 
     const params = new URLSearchParams({
       lamin: bounds.lamin.toFixed(2),
@@ -110,13 +99,16 @@ export default async function handler(req, res) {
       lomax: bounds.lomax.toFixed(2),
     });
 
+    const headers = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
     let apiRes;
     try {
       apiRes = await fetch(`${STATES_URL}?${params.toString()}`, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        signal: AbortSignal.timeout(15_000),
+        headers,
+        signal: AbortSignal.timeout(12_000),
       });
     } catch (err) {
       err.step = 'states';
@@ -133,13 +125,17 @@ export default async function handler(req, res) {
       return res.status(apiRes.status).json({
         error: 'OpenSky states request failed',
         status: apiRes.status,
+        authUsed: Boolean(token),
         details: errorText,
       });
     }
 
     const payload = await apiRes.json();
-    res.setHeader('Cache-Control', 's-maxage=10, stale-while-revalidate=15');
-    return res.status(200).json(payload);
+    res.setHeader('Cache-Control', 's-maxage=15, stale-while-revalidate=30');
+    return res.status(200).json({
+      ...payload,
+      authUsed: Boolean(token),
+    });
   } catch (err) {
     const details = formatFetchError(err?.step || 'unknown', err);
     console.error('Flight proxy error:', details);
