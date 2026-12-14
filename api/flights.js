@@ -6,6 +6,16 @@ const STATES_URL = 'https://opensky-network.org/api/states/all';
 let cachedToken = null;
 let tokenExpiresAt = 0;
 
+function formatFetchError(step, err) {
+  const cause = err?.cause || {};
+  return {
+    step,
+    error: err?.message || 'Unknown fetch error',
+    code: cause.code || err?.code || null,
+    causeMessage: cause.message || null,
+  };
+}
+
 async function getAccessToken() {
   const now = Date.now();
   if (cachedToken && now < tokenExpiresAt - 60_000) {
@@ -16,7 +26,9 @@ async function getAccessToken() {
   const clientSecret = process.env.OPENSKY_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
-    throw new Error('Missing OPENSKY_CLIENT_ID or OPENSKY_CLIENT_SECRET');
+    const missingErr = new Error('Missing OPENSKY_CLIENT_ID or OPENSKY_CLIENT_SECRET');
+    missingErr.step = 'config';
+    throw missingErr;
   }
 
   const body = new URLSearchParams({
@@ -25,14 +37,24 @@ async function getAccessToken() {
     client_secret: clientSecret,
   });
 
-  const res = await fetch(TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
+  let res;
+  try {
+    res = await fetch(TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    err.step = 'token';
+    throw err;
+  }
 
   if (!res.ok) {
-    throw new Error(`OpenSky OAuth token error: ${res.status}`);
+    const text = await res.text();
+    const authErr = new Error(`OpenSky OAuth token error: ${res.status} — ${text}`);
+    authErr.step = 'token';
+    throw authErr;
   }
 
   const data = await res.json();
@@ -80,11 +102,18 @@ export default async function handler(req, res) {
       lomax: bounds.lomax.toFixed(2),
     });
 
-    const apiRes = await fetch(`${STATES_URL}?${params.toString()}`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
+    let apiRes;
+    try {
+      apiRes = await fetch(`${STATES_URL}?${params.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (err) {
+      err.step = 'states';
+      throw err;
+    }
 
     const remaining = apiRes.headers.get('X-Rate-Limit-Remaining');
     if (remaining) {
@@ -104,6 +133,8 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 's-maxage=10, stale-while-revalidate=15');
     return res.status(200).json(payload);
   } catch (err) {
-    return res.status(500).json({ error: err.message });
+    const details = formatFetchError(err?.step || 'unknown', err);
+    console.error('Flight proxy error:', details);
+    return res.status(500).json(details);
   }
 }
