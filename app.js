@@ -15,8 +15,9 @@ if (!mapboxgl.accessToken) {
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 // How often to poll live ADS-B data (in milliseconds)
-const LIVE_POLL_INTERVAL_MS = 45000;
+const LIVE_POLL_INTERVAL_MS = 20000;
 const MAX_LIVE_MARKERS = 150;
+const FEET_TO_METERS = 0.3048;
 
 function formatAirportLabel(code) {
   return code ? String(code).trim() : 'Unknown';
@@ -26,22 +27,32 @@ function normalizeFlight(raw) {
   const fromCode = raw.fromCode || raw.estDepartureAirport || null;
   const toCode = raw.toCode || raw.estArrivalAirport || raw.airport || null;
 
-  const lng = Number(raw.lng ?? raw.longitude);
+  const lng = Number(raw.lng ?? raw.longitude ?? raw.lon);
   const lat = Number(raw.lat ?? raw.latitude);
-  const alt = Number(raw.alt ?? raw.baro_altitude ?? 2000);
-  const heading = Number(raw.heading ?? raw.true_track ?? 0);
+
+  let altMeters = 2000;
+  if (raw.alt != null && Number.isFinite(Number(raw.alt))) {
+    altMeters = Math.round(Number(raw.alt));
+  } else if (raw.baro_altitude != null && Number.isFinite(Number(raw.baro_altitude))) {
+    altMeters = Math.round(Number(raw.baro_altitude));
+  } else if (raw.alt_baro != null && raw.alt_baro !== 'ground' && Number.isFinite(Number(raw.alt_baro))) {
+    altMeters = Math.round(Number(raw.alt_baro) * FEET_TO_METERS);
+  }
+
+  const heading = Number(raw.heading ?? raw.true_track ?? raw.track ?? 0);
+  const rawCallsign = raw.callsign ?? raw.flight ?? raw.hex ?? raw.icao24 ?? 'FLT';
 
   return {
-    id: String(raw.id || raw.icao24 || raw.callsign || `${lng}_${lat}`),
-    callsign: String(raw.callsign || raw.icao24 || 'FLT').trim(),
-    airline: raw.airline || 'Live ADS-B Traffic',
+    id: String(raw.id || raw.hex || raw.icao24 || `${rawCallsign}_${lng}_${lat}`),
+    callsign: String(rawCallsign).trim() || 'FLT',
+    airline: raw.airline || (raw.r ? `Reg ${String(raw.r).trim()}` : 'Live ADS-B Traffic'),
     from: formatAirportLabel(fromCode),
     fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
     to: formatAirportLabel(toCode),
     toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null,
     lng,
     lat,
-    alt: Number.isFinite(alt) ? Math.round(alt) : 2000,
+    alt: Number.isFinite(altMeters) ? altMeters : 2000,
     lowAlt: Number(raw.lowAlt ?? 120),
     heading: Number.isFinite(heading) ? Math.round(heading) : 0,
     airport: toCode || fromCode || 'N/A'
@@ -124,8 +135,8 @@ function syncFlightPathsLayer() {
 const map = new mapboxgl.Map({
   container: 'map',
   style: 'mapbox://styles/mapbox/standard',
-  center: [12.0, 24.0],
-  zoom: 2.3,
+  center: [7.263, 9.007],
+  zoom: 6.5,
   pitch: 30,
   bearing: 0,
   antialias: true
@@ -459,26 +470,24 @@ function setFlightsData(incomingFlights) {
 
 async function fetchLiveFlights() {
   try {
-    const res = await fetch('/api/flights');
+    const center = map.getCenter();
+    const params = new URLSearchParams({
+      lat: center.lat.toFixed(3),
+      lon: center.lng.toFixed(3),
+      dist: '250'
+    });
+
+    const res = await fetch(`/api/flights?${params.toString()}`);
     if (!res.ok) {
       throw new Error(`Flights API HTTP ${res.status}`);
     }
 
     const data = await res.json();
-    if (!Array.isArray(data?.states)) return;
+    if (!Array.isArray(data?.ac)) return;
 
-    const liveItems = data.states
-      .filter((s) => Array.isArray(s) && s[5] != null && s[6] != null && !s[8])
-      .slice(0, MAX_LIVE_MARKERS)
-      .map((s) => ({
-        id: s[0],
-        callsign: (s[1] || s[0] || 'FLT').trim(),
-        airline: 'Live ADS-B Traffic',
-        longitude: s[5],
-        latitude: s[6],
-        baro_altitude: s[7] ?? s[13] ?? 3000,
-        true_track: s[10] ?? 0
-      }));
+    const liveItems = data.ac
+      .filter((ac) => ac && ac.lat != null && ac.lon != null && ac.alt_baro !== 'ground')
+      .slice(0, MAX_LIVE_MARKERS);
 
     if (liveItems.length > 0) {
       setFlightsData(liveItems);
