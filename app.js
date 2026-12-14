@@ -15,7 +15,7 @@ if (!mapboxgl.accessToken) {
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Live polling & performance settings
-const LIVE_POLL_INTERVAL_MS = 15000;
+const LIVE_POLL_INTERVAL_MS = 20000;
 const MAX_LIVE_MARKERS = 60;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
@@ -123,12 +123,6 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   };
 }
 
-function getLiveFlightPosition() {
-  const wallNow = Date.now();
-  const elapsedSec = Math.max(0, Math.min(120, (wallNow - (this?.lastUpdateMs ?? wallNow)) / 1000));
-  return { lng: this?.lng, lat: this?.lat, elapsedSec };
-}
-
 function computeFlightPosition(flight) {
   const wallNow = Date.now();
   const elapsedSec = Math.max(0, Math.min(120, (wallNow - (flight.lastUpdateMs || wallNow)) / 1000));
@@ -192,7 +186,6 @@ let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
-let moveFetchDebounce = null;
 let isFetchingFlights = false;
 let lastHudTickMs = 0;
 
@@ -286,8 +279,8 @@ function syncFlightPathsLayer() {
 const map = new mapboxgl.Map({
   container: 'map',
   style: 'mapbox://styles/mapbox/standard',
-  center: [7.263, 9.007],
-  zoom: 6.5,
+  center: [12.0, 24.0],
+  zoom: 2.3,
   pitch: 30,
   bearing: 0,
   antialias: true
@@ -649,17 +642,18 @@ function stepLiveMotion(nowMs) {
   requestAnimationFrame(stepLiveMotion);
 }
 
-function setFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
+function setGlobalFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
 
   const normalized = incomingFlights
     .map((raw) => normalizeFlight(raw, fetchedAtMs))
-    .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
+    .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat))
+    .slice(0, MAX_LIVE_MARKERS);
 
   if (normalized.length === 0) return;
 
   flights = normalized;
-  console.log(`SkyRadar 3D: ${flights.length} live aircraft loaded`);
+  console.log(`SkyRadar 3D: ${flights.length} global live aircraft loaded`);
   syncFlightMarkers(flights);
 
   if (selectedFlight) {
@@ -683,18 +677,7 @@ async function fetchLiveFlights() {
   isFetchingFlights = true;
 
   try {
-    const center = map.getCenter();
-    const zoom = map.getZoom();
-    // Use 250 NM when zoomed out, 180 NM when zoomed in closer
-    const dist = zoom < 4.5 ? '250' : '180';
-
-    const params = new URLSearchParams({
-      lat: center.lat.toFixed(2),
-      lon: center.lng.toFixed(2),
-      dist
-    });
-
-    const res = await fetch(`/api/flights?${params.toString()}`, {
+    const res = await fetch('/api/flights?scope=global', {
       cache: 'no-store',
       signal: AbortSignal.timeout(9000)
     });
@@ -705,27 +688,19 @@ async function fetchLiveFlights() {
     const data = await res.json();
     if (!Array.isArray(data?.ac)) return;
 
-    const liveItems = data.ac
-      .filter((ac) => ac && ac.lat != null && ac.lon != null && ac.alt_baro !== 'ground')
-      .slice(0, MAX_LIVE_MARKERS);
+    const liveItems = data.ac.filter(
+      (ac) => ac && ac.lat != null && ac.lon != null && ac.alt_baro !== 'ground'
+    );
 
     if (liveItems.length > 0) {
-      setFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
-    } else {
-      console.warn('SkyRadar 3D: 0 airborne aircraft returned for current map center');
+      setGlobalFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
     }
   } catch (err) {
-    console.warn('Live ADS-B feed slow/unavailable:', err.message);
+    console.warn('Global live ADS-B feed slow/unavailable:', err.message);
   } finally {
     isFetchingFlights = false;
   }
 }
-
-map.on('moveend', () => {
-  if (!styleReady || selectedFlight) return;
-  clearTimeout(moveFetchDebounce);
-  moveFetchDebounce = setTimeout(fetchLiveFlights, 600);
-});
 
 map.on('style.load', () => {
   styleReady = true;
