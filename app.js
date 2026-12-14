@@ -16,7 +16,7 @@ const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
-const MAX_LIVE_MARKERS = 60;
+const MAX_LIVE_FLIGHTS = 120;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
 const EARTH_RADIUS_M = 6371000;
@@ -106,6 +106,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   const callsign = String(rawCallsign).trim() || 'FLT';
   const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim();
   const reg = raw.r ? String(raw.r).trim() : '';
+  const typeCode = raw.t ? String(raw.t).trim() : 'A320';
 
   let hash = 0;
   for (let i = 0; i < hex.length; i++) {
@@ -119,8 +120,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
     hex,
     callsign,
     reg: reg || 'ADS-B',
-    aircraftType: raw.t ? String(raw.t).trim() : 'A320',
-    airline: reg ? `Reg ${reg} • ${raw.t || 'A320'}` : `Live ADS-B • ${raw.t || 'A320'}`,
+    aircraftType: typeCode,
+    airline: reg ? `Reg ${reg} • ${typeCode}` : `Live ADS-B • ${typeCode}`,
     lng,
     lat,
     baseLng: lng,
@@ -134,6 +135,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
     heading: Number.isFinite(heading) ? ((Math.round(heading) % 360) + 360) % 360 : 0,
     verticalRateFpm: Number.isFinite(Number(raw.baro_rate)) ? Math.round(Number(raw.baro_rate)) : 0,
     squawk: raw.squawk ? String(raw.squawk).trim() : 'N/A',
+    originIcao: raw.originIcao || null,
+    destinationIcao: raw.destinationIcao || null,
     fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
     toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null
   };
@@ -192,6 +195,8 @@ function getFlightProgressAndRoute(flight, currentPos) {
     }
 
     return {
+      originLabel: flight.originIcao || 'ORIGIN',
+      destinationLabel: flight.destinationIcao || 'DEST',
       departureLabel: formatClockTime(depMs),
       etaLabel: formatClockTime(etaMs),
       remainingLabel: formatDuration(remainingSec),
@@ -213,6 +218,8 @@ function getFlightProgressAndRoute(flight, currentPos) {
   const projected = destinationPoint(currentPos.lat, currentPos.lng, flight.heading, speed * horizonSec);
 
   return {
+    originLabel: flight.originIcao || 'DEPARTED',
+    destinationLabel: flight.destinationIcao || 'ARRIVAL',
     departureLabel: formatClockTime(depMs),
     etaLabel: formatClockTime(etaMs),
     remainingLabel: formatDuration(remainingSec),
@@ -234,16 +241,92 @@ let moveDebounceTimer = null;
 let isFetchingFlights = false;
 let lastHudTickMs = 0;
 
-const markerElementsById = new Map();
-const markersById = new Map();
+// Hover tooltip element for FR24-like callsign hover
+const hoverTooltip = document.createElement('div');
+hoverTooltip.style.position = 'fixed';
+hoverTooltip.style.pointerEvents = 'none';
+hoverTooltip.style.zIndex = '40';
+hoverTooltip.style.padding = '4px 8px';
+hoverTooltip.style.borderRadius = '6px';
+hoverTooltip.style.background = 'rgba(15, 23, 42, 0.92)';
+hoverTooltip.style.border = '1px solid rgba(56, 189, 248, 0.55)';
+hoverTooltip.style.color = '#f8fafc';
+hoverTooltip.style.fontSize = '11px';
+hoverTooltip.style.fontWeight = '600';
+hoverTooltip.style.boxShadow = '0 4px 12px rgba(0,0,0,0.35)';
+hoverTooltip.style.display = 'none';
+document.body.appendChild(hoverTooltip);
 
-function removeMarkerById(id) {
-  const marker = markersById.get(id);
-  if (marker) {
-    marker.remove();
-    markersById.delete(id);
+function createPlaneSilhouetteImageData(size = 64) {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  ctx.save();
+  ctx.translate(size / 2, size / 2);
+
+  // Crisp FR24-style aircraft silhouette pointing straight up (0 deg = North)
+  ctx.beginPath();
+  ctx.moveTo(0, -24);
+  ctx.lineTo(4.5, -10);
+  ctx.lineTo(23, 4);
+  ctx.lineTo(23, 9);
+  ctx.lineTo(4.5, 4.5);
+  ctx.lineTo(4.5, 16);
+  ctx.lineTo(12, 21);
+  ctx.lineTo(12, 24);
+  ctx.lineTo(0, 20.5);
+  ctx.lineTo(-12, 24);
+  ctx.lineTo(-12, 21);
+  ctx.lineTo(-4.5, 16);
+  ctx.lineTo(-4.5, 4.5);
+  ctx.lineTo(-23, 9);
+  ctx.lineTo(-23, 4);
+  ctx.lineTo(-4.5, -10);
+  ctx.closePath();
+
+  ctx.fillStyle = '#0284c7';
+  ctx.fill();
+  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+  ctx.restore();
+
+  return ctx.getImageData(0, 0, size, size);
+}
+
+function buildFlightsGeoJSON() {
+  const features = flights
+    .filter((f) => !selectedFlight || f.id !== selectedFlight.id)
+    .map((f) => ({
+      type: 'Feature',
+      properties: {
+        id: f.id,
+        callsign: f.callsign,
+        heading: f.heading,
+        altFt: Math.round(f.alt / FEET_TO_METERS),
+        speedKt: f.speedKnots
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [f.lng, f.lat]
+      }
+    }));
+
+  return {
+    type: 'FeatureCollection',
+    features
+  };
+}
+
+function syncPlaneSymbolLayer() {
+  if (!styleReady || !map.getSource) return;
+  const source = map.getSource('live-planes-source');
+  if (source) {
+    source.setData(buildFlightsGeoJSON());
   }
-  markerElementsById.delete(id);
 }
 
 function buildRouteFeature(flight) {
@@ -470,7 +553,81 @@ const plane3DLayer = {
   }
 };
 
+function ensureSearchUi() {
+  const detailsEl = document.getElementById('flight-details');
+  const host = detailsEl?.parentElement;
+  if (!host || document.getElementById('fr24-search-wrap')) return;
+
+  const wrap = document.createElement('div');
+  wrap.id = 'fr24-search-wrap';
+  wrap.style.marginTop = '8px';
+  wrap.style.marginBottom = '4px';
+
+  wrap.innerHTML = `
+    <div style="display:flex;gap:6px;">
+      <input
+        id="fr24-search-input"
+        type="text"
+        placeholder="Search callsign / ICAO (e.g. MSR915)..."
+        style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:12px;outline:none;"
+      />
+      <button
+        id="fr24-search-btn"
+        type="button"
+        style="padding:6px 10px;border-radius:7px;border:none;background:#0284c7;color:#ffffff;font-size:12px;font-weight:600;cursor:pointer;"
+      >Find</button>
+    </div>
+    <div id="fr24-search-status" style="margin-top:4px;font-size:11px;color:#94a3b8;"></div>
+  `;
+
+  if (detailsEl) {
+    host.insertBefore(wrap, detailsEl);
+  } else {
+    host.appendChild(wrap);
+  }
+
+  const input = document.getElementById('fr24-search-input');
+  const btn = document.getElementById('fr24-search-btn');
+  const status = document.getElementById('fr24-search-status');
+
+  const runSearch = () => {
+    const q = String(input?.value || '').trim().toLowerCase();
+    if (!q) {
+      if (status) status.textContent = `${flights.length} live flights tracked`;
+      return;
+    }
+
+    const match = flights.find(
+      (f) =>
+        f.callsign.toLowerCase().includes(q) ||
+        f.hex.toLowerCase().includes(q) ||
+        f.reg.toLowerCase().includes(q)
+    );
+
+    if (match) {
+      if (status) status.textContent = `Tracking ${match.callsign} (${match.hex})`;
+      selectFlight(match);
+    } else if (status) {
+      status.textContent = `No loaded flight matching "${input.value.trim()}"`;
+    }
+  };
+
+  btn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    runSearch();
+  });
+
+  input?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      runSearch();
+    }
+  });
+}
+
 function updateFlightHud(flight, currentPos) {
+  ensureSearchUi();
+
   const scaledAlt = getScaledModelAltitudeMeters(flight);
   const realAltFt = Math.round(flight.alt / FEET_TO_METERS);
   const routeInfo = getFlightProgressAndRoute(flight, currentPos);
@@ -499,10 +656,17 @@ function updateFlightHud(flight, currentPos) {
         </div>
 
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
-          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Departure, ETA &amp; Progress</div>
-          <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:5px;">
-            <span><b>Dep:</b> ${escapeHtml(routeInfo.departureLabel)}</span>
-            <span><b>ETA:</b> ${escapeHtml(routeInfo.etaLabel)} (${escapeHtml(routeInfo.remainingLabel)})</span>
+          <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:5px;">Departure &amp; Arrival</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+            <div>
+              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Departure</div>
+              <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.originLabel)} • ${escapeHtml(routeInfo.departureLabel)}</div>
+            </div>
+            <div style="color:#38bdf8;font-weight:700;">→</div>
+            <div style="text-align:right;">
+              <div style="font-size:10px;color:#94a3b8;text-transform:uppercase;">Arrival (ETA)</div>
+              <div style="font-weight:700;color:#f8fafc;">${escapeHtml(routeInfo.destinationLabel)} • ${escapeHtml(routeInfo.etaLabel)}</div>
+            </div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;">
             <div style="flex:1;height:6px;border-radius:999px;background:rgba(51,65,85,0.9);overflow:hidden;">
@@ -510,7 +674,7 @@ function updateFlightHud(flight, currentPos) {
             </div>
             <span style="font-weight:700;color:#38bdf8;min-width:36px;text-align:right;">${routeInfo.progressPct}%</span>
           </div>
-          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">Pos: ${currentPos.lat.toFixed(3)}°, ${currentPos.lng.toFixed(3)}° • Est. Range: ${escapeHtml(routeInfo.distanceLabel)}</div>
+          <div style="margin-top:4px;color:#94a3b8;font-size:11px;">Remaining: ${escapeHtml(routeInfo.remainingLabel)} • Est. Range: ${escapeHtml(routeInfo.distanceLabel)}</div>
         </div>
       </div>
     `;
@@ -522,6 +686,30 @@ function updateFlightHud(flight, currentPos) {
   }
   if (clearBtn) {
     clearBtn.classList.remove('hidden');
+  }
+}
+
+async function hydrateRouteForSelectedFlight(flight) {
+  if (!flight || flight.callsign === 'FLT') return;
+  try {
+    const res = await fetch(
+      `/api/flights?routeCallsign=${encodeURIComponent(flight.callsign)}`,
+      { cache: 'no-store', signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data?.origin && data?.destination && selectedFlight?.id === flight.id) {
+      selectedFlight.originIcao = data.origin;
+      selectedFlight.destinationIcao = data.destination;
+      const target = flights.find((f) => f.id === flight.id);
+      if (target) {
+        target.originIcao = data.origin;
+        target.destinationIcao = data.destination;
+      }
+      updateFlightHud(selectedFlight, computeFlightPosition(selectedFlight));
+    }
+  } catch {
+    // Keep estimated departure/arrival times if route endpoint doesn't return a pair
   }
 }
 
@@ -579,6 +767,7 @@ function flyCameraTo3DPlane(flight, durationMs = 1000) {
 }
 
 function selectFlight(flight) {
+  hoverTooltip.style.display = 'none';
   const livePos = computeFlightPosition(flight);
   selectedFlight = {
     ...flight,
@@ -586,18 +775,17 @@ function selectFlight(flight) {
     lat: livePos.lat
   };
 
-  removeMarkerById(selectedFlight.id);
-  syncFlightMarkers(flights);
-
+  syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   updateFlightHud(selectedFlight, livePos);
+  hydrateRouteForSelectedFlight(selectedFlight);
   flyCameraTo3DPlane(selectedFlight);
   map.triggerRepaint();
 }
 
 function clearSelectedFlight() {
   selectedFlight = null;
-  syncFlightMarkers(flights);
+  syncPlaneSymbolLayer();
   syncFlightPathsLayer();
   if (cameraAnimFrame) cancelAnimationFrame(cameraAnimFrame);
 
@@ -607,7 +795,7 @@ function clearSelectedFlight() {
   const clearBtn = document.getElementById('clear-3d-btn');
 
   if (callsignEl) callsignEl.textContent = 'SkyRadar 3D';
-  if (detailsEl) detailsEl.textContent = 'Click a plane marker on the map to spawn its 3D A320 model.';
+  if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to spawn its 3D A320 model.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
   map.triggerRepaint();
@@ -621,78 +809,6 @@ if (clearBtnEl) {
   });
 }
 
-function syncFlightMarkers(flightList) {
-  if (!styleReady || !mapboxgl) return;
-
-  const activeIds = new Set(flightList.map((f) => f.id));
-
-  markersById.forEach((marker, id) => {
-    if (!activeIds.has(id) || selectedFlight?.id === id) {
-      removeMarkerById(id);
-    }
-  });
-
-  flightList.forEach((flight) => {
-    if (selectedFlight?.id === flight.id) {
-      removeMarkerById(flight.id);
-      return;
-    }
-
-    let wrapper = markerElementsById.get(flight.id);
-    let marker = markersById.get(flight.id);
-    const livePos = computeFlightPosition(flight);
-
-    if (!wrapper || !marker) {
-      wrapper = document.createElement('div');
-      wrapper.style.width = '24px';
-      wrapper.style.height = '24px';
-      wrapper.style.display = 'flex';
-      wrapper.style.alignItems = 'center';
-      wrapper.style.justifyContent = 'center';
-      wrapper.style.cursor = 'pointer';
-      wrapper.style.userSelect = 'none';
-      wrapper.style.background = '#0284c7';
-      wrapper.style.border = '1.5px solid #f8fafc';
-      wrapper.style.borderRadius = '999px';
-      wrapper.style.boxShadow = '0 2px 6px rgba(0,0,0,0.45)';
-
-      const icon = document.createElement('span');
-      icon.className = 'plane-marker';
-      icon.textContent = '✈';
-      icon.style.color = '#ffffff';
-      icon.style.fontSize = '12px';
-      icon.style.lineHeight = '1';
-      icon.style.display = 'inline-block';
-      icon.style.transition = 'none';
-
-      wrapper.appendChild(icon);
-
-      const handleSelect = (e) => {
-        e.stopPropagation();
-        const latestFlight = flights.find((item) => item.id === flight.id) || flight;
-        selectFlight(latestFlight);
-      };
-
-      wrapper.addEventListener('pointerdown', handleSelect);
-      wrapper.addEventListener('click', handleSelect);
-
-      marker = new mapboxgl.Marker({ element: wrapper, anchor: 'center' })
-        .setLngLat([livePos.lng, livePos.lat])
-        .addTo(map);
-
-      markerElementsById.set(flight.id, wrapper);
-      markersById.set(flight.id, marker);
-    } else {
-      marker.setLngLat([livePos.lng, livePos.lat]);
-    }
-
-    const iconEl = wrapper.querySelector('.plane-marker');
-    if (iconEl) {
-      iconEl.style.transform = `rotate(${flight.heading - 45}deg)`;
-    }
-  });
-}
-
 function stepLiveMotion(nowMs) {
   if (!styleReady) {
     requestAnimationFrame(stepLiveMotion);
@@ -703,12 +819,9 @@ function stepLiveMotion(nowMs) {
     const pos = computeFlightPosition(flight);
     flight.lng = pos.lng;
     flight.lat = pos.lat;
-
-    const marker = markersById.get(flight.id);
-    if (marker) {
-      marker.setLngLat([pos.lng, pos.lat]);
-    }
   });
+
+  syncPlaneSymbolLayer();
 
   if (selectedFlight) {
     const updated = flights.find((f) => f.id === selectedFlight.id) || selectedFlight;
@@ -742,20 +855,33 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
 
   const byId = new Map();
   flights.forEach((f) => byId.set(f.id, f));
-  normalized.forEach((f) => byId.set(f.id, f));
+  normalized.forEach((f) => {
+    const existing = byId.get(f.id);
+    if (existing) {
+      f.originIcao = existing.originIcao || f.originIcao;
+      f.destinationIcao = existing.destinationIcao || f.destinationIcao;
+    }
+    byId.set(f.id, f);
+  });
 
   let merged = Array.from(byId.values());
-  if (merged.length > MAX_LIVE_MARKERS) {
+  if (merged.length > MAX_LIVE_FLIGHTS) {
     const selectedId = selectedFlight?.id;
     const selectedItem = selectedId ? byId.get(selectedId) : null;
-    merged = merged.slice(merged.length - MAX_LIVE_MARKERS);
+    merged = merged.slice(merged.length - MAX_LIVE_FLIGHTS);
     if (selectedItem && !merged.some((f) => f.id === selectedId)) {
       merged[merged.length - 1] = selectedItem;
     }
   }
 
   flights = merged;
-  syncFlightMarkers(flights);
+  syncPlaneSymbolLayer();
+
+  const statusEl = document.getElementById('fr24-search-status');
+  const inputEl = document.getElementById('fr24-search-input');
+  if (statusEl && (!inputEl || !inputEl.value.trim())) {
+    statusEl.textContent = `${flights.length} live flights tracked`;
+  }
 
   if (selectedFlight) {
     const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
@@ -823,6 +949,12 @@ map.on('moveend', () => {
 
 map.on('style.load', () => {
   styleReady = true;
+  ensureSearchUi();
+
+  const planeImg = createPlaneSilhouetteImageData(64);
+  if (!map.hasImage('fr24-plane-icon')) {
+    map.addImage('fr24-plane-icon', planeImg);
+  }
 
   if (!map.getSource('flight-paths-source')) {
     map.addSource('flight-paths-source', {
@@ -849,10 +981,65 @@ map.on('style.load', () => {
     });
   }
 
+  if (!map.getSource('live-planes-source')) {
+    map.addSource('live-planes-source', {
+      type: 'geojson',
+      data: buildFlightsGeoJSON()
+    });
+  }
+
+  if (!map.getLayer('live-planes-layer')) {
+    map.addLayer({
+      id: 'live-planes-layer',
+      type: 'symbol',
+      source: 'live-planes-source',
+      layout: {
+        'icon-image': 'fr24-plane-icon',
+        'icon-size': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          2, 0.36,
+          6, 0.56,
+          11, 0.85
+        ],
+        'icon-rotate': ['get', 'heading'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true
+      }
+    });
+
+    map.on('click', 'live-planes-layer', (e) => {
+      const feat = e.features?.[0];
+      const id = feat?.properties?.id;
+      if (!id) return;
+      const found = flights.find((f) => f.id === id);
+      if (found) selectFlight(found);
+    });
+
+    map.on('mousemove', 'live-planes-layer', (e) => {
+      map.getCanvas().style.cursor = 'pointer';
+      const feat = e.features?.[0];
+      const props = feat?.properties;
+      if (!props) return;
+      hoverTooltip.style.display = 'block';
+      hoverTooltip.style.left = `${e.point.x + 14}px`;
+      hoverTooltip.style.top = `${e.point.y - 10}px`;
+      hoverTooltip.textContent = `${props.callsign} • ${props.altFt} ft • ${props.speedKt} kt`;
+    });
+
+    map.on('mouseleave', 'live-planes-layer', () => {
+      map.getCanvas().style.cursor = '';
+      hoverTooltip.style.display = 'none';
+    });
+  }
+
   if (!map.getLayer('active-3d-plane')) {
     map.addLayer(plane3DLayer);
   }
 
+  syncPlaneSymbolLayer();
   syncFlightPathsLayer();
 
   fetchLiveFlights();

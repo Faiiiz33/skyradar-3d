@@ -1,7 +1,8 @@
 const GLOBAL_SWEEP_POINTS = [
   { lat: 9.007, lon: 7.263, dist: 250 },   // West Africa / Abuja
-  { lat: 48.856, lon: 2.352, dist: 250 },  // Paris / Western Europe
-  { lat: 25.253, lon: 55.365, dist: 250 },  // UAE / Gulf
+  { lat: 48.856, lon: 2.352, dist: 250 },  // Western Europe
+  { lat: 51.5, lon: -0.12, dist: 250 },    // UK
+  { lat: 25.253, lon: 55.365, dist: 250 },  // Gulf / UAE
   { lat: 40.641, lon: -73.778, dist: 250 }, // US East Coast
   { lat: 35.676, lon: 139.65, dist: 250 }   // East Asia
 ];
@@ -16,6 +17,33 @@ export default async function handler(req, res) {
     'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
+  // Optional single callsign route lookup via OpenSky metadata endpoint
+  const routeCallsign = req.query?.routeCallsign
+    ? String(req.query.routeCallsign).trim().toUpperCase()
+    : '';
+
+  if (routeCallsign) {
+    try {
+      const rRes = await fetch(
+        `https://opensky-network.org/api/routes?callsign=${encodeURIComponent(routeCallsign)}`,
+        { headers, signal: AbortSignal.timeout(3500) }
+      );
+      if (rRes.ok) {
+        const rData = await rRes.json();
+        if (Array.isArray(rData?.route) && rData.route.length >= 2) {
+          return res.status(200).json({
+            callsign: routeCallsign,
+            origin: rData.route[0],
+            destination: rData.route[rData.route.length - 1]
+          });
+        }
+      }
+    } catch {
+      // Ignore route lookup timeout/error
+    }
+    return res.status(200).json({ origin: null, destination: null });
+  }
+
   const rawLat = Number(req.query?.lat);
   const rawLon = Number(req.query?.lon);
   const rawDist = Number(req.query?.dist);
@@ -27,16 +55,17 @@ export default async function handler(req, res) {
     const clampedLat = Math.min(85, Math.max(-85, rawLat));
     const clampedLon = ((((rawLon + 180) % 360) + 360) % 360) - 180;
     const clampedDist = Number.isFinite(rawDist)
-      ? Math.min(250, Math.max(40, Math.round(rawDist)))
+      ? Math.min(250, Math.max(50, Math.round(rawDist)))
       : 250;
     targets.push({ lat: clampedLat, lon: clampedLon, dist: clampedDist });
   }
 
   if (globalMode || targets.length === 0) {
-    const primary = GLOBAL_SWEEP_POINTS[sweepIndex % GLOBAL_SWEEP_POINTS.length];
-    const secondary = GLOBAL_SWEEP_POINTS[(sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length];
-    sweepIndex = (sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length;
-    targets.push(primary, secondary);
+    const p1 = GLOBAL_SWEEP_POINTS[sweepIndex % GLOBAL_SWEEP_POINTS.length];
+    const p2 = GLOBAL_SWEEP_POINTS[(sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length];
+    const p3 = GLOBAL_SWEEP_POINTS[(sweepIndex + 2) % GLOBAL_SWEEP_POINTS.length];
+    sweepIndex = (sweepIndex + 2) % GLOBAL_SWEEP_POINTS.length;
+    targets.push(p1, p2, p3);
   }
 
   async function fetchPoint(pt) {
@@ -49,7 +78,7 @@ export default async function handler(req, res) {
       try {
         const response = await fetch(url, {
           headers,
-          signal: AbortSignal.timeout(4500)
+          signal: AbortSignal.timeout(4000)
         });
         if (!response.ok) continue;
 
@@ -58,7 +87,7 @@ export default async function handler(req, res) {
 
         const items = data.ac
           .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
-          .slice(0, 30)
+          .slice(0, 35)
           .map((item) => ({
             hex: item.hex,
             flight: item.flight,
@@ -76,7 +105,7 @@ export default async function handler(req, res) {
 
         if (items.length > 0) return items;
       } catch {
-        // Try fallback URL
+        // Try next source
       }
     }
     return [];
@@ -92,9 +121,9 @@ export default async function handler(req, res) {
       if (seen.has(key)) continue;
       seen.add(key);
       ac.push(item);
-      if (ac.length >= 60) break;
+      if (ac.length >= 120) break;
     }
-    if (ac.length >= 60) break;
+    if (ac.length >= 120) break;
   }
 
   return res.status(200).json({ ac, fetchedAt: Date.now() });
