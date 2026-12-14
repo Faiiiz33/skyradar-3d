@@ -14,47 +14,17 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// Shared airport lookup table so flights only need ICAO/IATA codes
-const AIRPORTS = {
-  DNAA: { code: 'DNAA', name: 'Abuja', coords: [7.263, 9.007] },
-  DNMM: { code: 'DNMM', name: 'Lagos', coords: [3.321, 6.577] },
-  HAAB: { code: 'HAAB', name: 'Addis Ababa', coords: [38.799, 8.978] },
-  OTHH: { code: 'OTHH', name: 'Doha', coords: [51.608, 25.273] },
-  EGLL: { code: 'EGLL', name: 'London Heathrow', coords: [-0.461, 51.470] },
-  KJFK: { code: 'KJFK', name: 'New York JFK', coords: [-73.778, 40.641] },
-  KMIA: { code: 'KMIA', name: 'Miami', coords: [-80.290, 25.796] },
-  OMDB: { code: 'OMDB', name: 'Dubai', coords: [55.365, 25.253] },
-  OBBI: { code: 'OBBI', name: 'Bahrain', coords: [50.634, 26.271] }
-};
-
-const rawSampleFlights = [
-  { id: 'eth687', callsign: 'ETH687', airline: 'Ethiopian Airlines', lng: 7.263, lat: 9.007, alt: 1800, lowAlt: 120, heading: 35, fromCode: 'HAAB', toCode: 'DNAA', airport: 'DNAA' },
-  { id: 'baw83', callsign: 'BAW83', airline: 'British Airways', lng: 7.310, lat: 9.055, alt: 2600, lowAlt: 140, heading: 215, fromCode: 'EGLL', toCode: 'DNAA', airport: 'DNAA' },
-  { id: 'apk7102', callsign: 'APK7102', airline: 'Air Peace', lng: 3.321, lat: 6.577, alt: 2100, lowAlt: 110, heading: 185, fromCode: 'DNAA', toCode: 'DNMM', airport: 'DNMM' },
-  { id: 'qtr1405', callsign: 'QTR1405', airline: 'Qatar Airways', lng: 3.390, lat: 6.640, alt: 3400, lowAlt: 150, heading: 260, fromCode: 'OTHH', toCode: 'DNMM', airport: 'DNMM' },
-  { id: 'baw117', callsign: 'BAW117', airline: 'British Airways', lng: -0.461, lat: 51.470, alt: 1900, lowAlt: 115, heading: 270, fromCode: 'KJFK', toCode: 'EGLL', airport: 'EGLL' },
-  { id: 'vir3', callsign: 'VIR3', airline: 'Virgin Atlantic', lng: -0.380, lat: 51.485, alt: 2800, lowAlt: 135, heading: 90, fromCode: 'EGLL', toCode: 'KJFK', airport: 'EGLL' },
-  { id: 'uae7', callsign: 'UAE7', airline: 'Emirates', lng: -0.540, lat: 51.455, alt: 3600, lowAlt: 155, heading: 110, fromCode: 'OMDB', toCode: 'EGLL', airport: 'EGLL' },
-  { id: 'dal1', callsign: 'DAL1', airline: 'Delta Air Lines', lng: -73.778, lat: 40.641, alt: 2200, lowAlt: 125, heading: 40, fromCode: 'EGLL', toCode: 'KJFK', airport: 'KJFK' },
-  { id: 'aal100', callsign: 'AAL100', airline: 'American Airlines', lng: -73.840, lat: 40.610, alt: 3100, lowAlt: 145, heading: 220, fromCode: 'KJFK', toCode: 'EGLL', airport: 'KJFK' },
-  { id: 'jbu502', callsign: 'JBU502', airline: 'JetBlue', lng: -73.720, lat: 40.680, alt: 1700, lowAlt: 105, heading: 310, fromCode: 'KMIA', toCode: 'KJFK', airport: 'KJFK' },
-  { id: 'uae201', callsign: 'UAE201', airline: 'Emirates', lng: 55.365, lat: 25.253, alt: 2400, lowAlt: 120, heading: 300, fromCode: 'KJFK', toCode: 'OMDB', airport: 'OMDB' },
-  { id: 'uae785', callsign: 'UAE785', airline: 'Emirates', lng: 55.430, lat: 25.210, alt: 3500, lowAlt: 150, heading: 120, fromCode: 'OMDB', toCode: 'DNMM', airport: 'OMDB' },
-  { id: 'fdb441', callsign: 'FDB441', airline: 'flydubai', lng: 55.290, lat: 25.290, alt: 1600, lowAlt: 100, heading: 145, fromCode: 'OMDB', toCode: 'OBBI', airport: 'OMDB' }
-];
+// How often to poll live ADS-B data (in milliseconds)
+const LIVE_POLL_INTERVAL_MS = 45000;
+const MAX_LIVE_MARKERS = 150;
 
 function formatAirportLabel(code) {
-  if (!code) return 'Unknown';
-  const info = AIRPORTS[code];
-  return info ? `${info.code} (${info.name})` : code;
+  return code ? String(code).trim() : 'Unknown';
 }
 
 function normalizeFlight(raw) {
   const fromCode = raw.fromCode || raw.estDepartureAirport || null;
   const toCode = raw.toCode || raw.estArrivalAirport || raw.airport || null;
-
-  const fromAirport = fromCode ? AIRPORTS[fromCode] : null;
-  const toAirport = toCode ? AIRPORTS[toCode] : null;
 
   const lng = Number(raw.lng ?? raw.longitude);
   const lat = Number(raw.lat ?? raw.latitude);
@@ -64,11 +34,11 @@ function normalizeFlight(raw) {
   return {
     id: String(raw.id || raw.icao24 || raw.callsign || `${lng}_${lat}`),
     callsign: String(raw.callsign || raw.icao24 || 'FLT').trim(),
-    airline: raw.airline || 'Live / Scheduled Traffic',
+    airline: raw.airline || 'Live ADS-B Traffic',
     from: formatAirportLabel(fromCode),
-    fromCoords: raw.fromCoords || (fromAirport ? fromAirport.coords : null),
+    fromCoords: Array.isArray(raw.fromCoords) ? raw.fromCoords : null,
     to: formatAirportLabel(toCode),
-    toCoords: raw.toCoords || (toAirport ? toAirport.coords : null),
+    toCoords: Array.isArray(raw.toCoords) ? raw.toCoords : null,
     lng,
     lat,
     alt: Number.isFinite(alt) ? Math.round(alt) : 2000,
@@ -78,12 +48,16 @@ function normalizeFlight(raw) {
   };
 }
 
-let flights = rawSampleFlights.map(normalizeFlight);
+let flights = [];
 let selectedFlight = null;
 let cameraAnimFrame = null;
 let loadedGlbTemplate = null;
 let renderErrorLogged = false;
+let styleReady = false;
+let livePollTimer = null;
+
 const markerElementsById = new Map();
+const markersById = new Map();
 
 function getPlaneRenderAlt(flight) {
   return flight.lowAlt ?? 120;
@@ -395,15 +369,129 @@ if (clearBtnEl) {
   });
 }
 
+function syncFlightMarkers(flightList) {
+  if (!styleReady || !mapboxgl) return;
+
+  const activeIds = new Set(flightList.map((f) => f.id));
+
+  markersById.forEach((marker, id) => {
+    if (!activeIds.has(id) && selectedFlight?.id !== id) {
+      marker.remove();
+      markersById.delete(id);
+      markerElementsById.delete(id);
+    }
+  });
+
+  flightList.forEach((flight) => {
+    let wrapper = markerElementsById.get(flight.id);
+    let marker = markersById.get(flight.id);
+
+    if (!wrapper || !marker) {
+      wrapper = document.createElement('div');
+      wrapper.style.width = '36px';
+      wrapper.style.height = '36px';
+      wrapper.style.display = 'flex';
+      wrapper.style.alignItems = 'center';
+      wrapper.style.justifyContent = 'center';
+      wrapper.style.cursor = 'pointer';
+      wrapper.style.userSelect = 'none';
+
+      const icon = document.createElement('span');
+      icon.className = 'plane-marker';
+      icon.textContent = '✈️';
+      icon.style.display = 'inline-block';
+      icon.style.transition = 'none';
+
+      wrapper.appendChild(icon);
+
+      wrapper.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        const latestFlight = flights.find((item) => item.id === flight.id) || flight;
+        selectFlight(latestFlight);
+      });
+
+      marker = new mapboxgl.Marker({ element: wrapper, anchor: 'center' })
+        .setLngLat([flight.lng, flight.lat])
+        .addTo(map);
+
+      markerElementsById.set(flight.id, wrapper);
+      markersById.set(flight.id, marker);
+    } else {
+      marker.setLngLat([flight.lng, flight.lat]);
+    }
+
+    const iconEl = wrapper.querySelector('.plane-marker');
+    if (iconEl) {
+      iconEl.style.transform = `rotate(${flight.heading - 45}deg)`;
+    }
+
+    const isSelected = selectedFlight?.id === flight.id;
+    wrapper.style.opacity = isSelected ? '0' : '1';
+    wrapper.style.pointerEvents = isSelected ? 'none' : 'auto';
+
+    if (isSelected) {
+      selectedFlight = flight;
+    }
+  });
+}
+
 function setFlightsData(incomingFlights) {
   if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
-  flights = incomingFlights
+
+  const normalized = incomingFlights
     .map(normalizeFlight)
     .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
+
+  if (normalized.length === 0) return;
+
+  flights = normalized;
+  syncFlightMarkers(flights);
   syncFlightPathsLayer();
+
+  if (selectedFlight) {
+    const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
+    if (updatedSelected) {
+      selectedFlight = updatedSelected;
+      map.triggerRepaint();
+    }
+  }
+}
+
+async function fetchLiveFlights() {
+  try {
+    const url = 'https://opensky-network.org/api/states/all';
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`OpenSky HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    if (!Array.isArray(data?.states)) return;
+
+    const liveItems = data.states
+      .filter((s) => Array.isArray(s) && s[5] != null && s[6] != null && !s[8])
+      .slice(0, MAX_LIVE_MARKERS)
+      .map((s) => ({
+        id: s[0],
+        callsign: (s[1] || s[0] || 'FLT').trim(),
+        airline: 'Live ADS-B Traffic',
+        longitude: s[5],
+        latitude: s[6],
+        baro_altitude: s[7] ?? s[13] ?? 3000,
+        true_track: s[10] ?? 0
+      }));
+
+    if (liveItems.length > 0) {
+      setFlightsData(liveItems);
+    }
+  } catch (err) {
+    console.warn('Live ADS-B feed unavailable:', err.message);
+  }
 }
 
 map.on('style.load', () => {
+  styleReady = true;
+
   if (!map.getSource('flight-paths-source')) {
     map.addSource('flight-paths-source', {
       type: 'geojson',
@@ -433,35 +521,10 @@ map.on('style.load', () => {
     map.addLayer(plane3DLayer);
   }
 
-  flights.forEach((flight) => {
-    if (markerElementsById.has(flight.id)) return;
+  syncFlightPathsLayer();
 
-    const wrapper = document.createElement('div');
-    wrapper.style.width = '36px';
-    wrapper.style.height = '36px';
-    wrapper.style.display = 'flex';
-    wrapper.style.alignItems = 'center';
-    wrapper.style.justifyContent = 'center';
-    wrapper.style.cursor = 'pointer';
-    wrapper.style.userSelect = 'none';
-
-    const icon = document.createElement('span');
-    icon.className = 'plane-marker';
-    icon.textContent = '✈️';
-    icon.style.display = 'inline-block';
-    icon.style.transform = `rotate(${flight.heading - 45}deg)`;
-    icon.style.transition = 'none';
-
-    wrapper.appendChild(icon);
-
-    wrapper.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      selectFlight(flight);
-    });
-
-    markerElementsById.set(flight.id, wrapper);
-    new mapboxgl.Marker({ element: wrapper, anchor: 'center' })
-      .setLngLat([flight.lng, flight.lat])
-      .addTo(map);
-  });
+  fetchLiveFlights();
+  if (!livePollTimer) {
+    livePollTimer = setInterval(fetchLiveFlights, LIVE_POLL_INTERVAL_MS);
+  }
 });
