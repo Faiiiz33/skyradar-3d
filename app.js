@@ -950,7 +950,7 @@ function getEffectiveCameraValues(flight) {
     return {
       zoom: clampVal(freeCamState.zoom, 10.0, 18.5),
       bearing: normalizeBearingDeg(freeCamState.bearing),
-      pitch: clampVal(freeCamState.pitch, 0, 65)
+      pitch: clampVal(freeCamState.pitch, 0, 85)
     };
   }
   if (cameraMode === 'underbody') {
@@ -963,7 +963,7 @@ function getEffectiveCameraValues(flight) {
   return {
     zoom: clampVal(dynamicTailZoom, 10.0, 18.5),
     bearing: normalizeBearingDeg(heading + tailOffsets.dirDeltaDeg),
-    pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 65)
+    pitch: clampVal(dynamicTailPitch + tailOffsets.angleDeltaDeg, 0, 85)
   };
 }
 
@@ -991,14 +991,14 @@ function syncCameraSliderUI() {
   if (cameraMode === 'tail') {
     if (xInput) { xInput.min = '-250'; xInput.max = '250'; xInput.step = '5'; xInput.value = String(tailOffsets.xOffsetMeters); }
     if (dInput) { dInput.min = '-180'; dInput.max = '180'; dInput.step = '1'; dInput.value = String(tailOffsets.dirDeltaDeg); }
-    if (aInput) { aInput.min = '-55'; aInput.max = '10'; aInput.step = '1'; aInput.value = String(tailOffsets.angleDeltaDeg); }
+    if (aInput) { aInput.min = '-55'; aInput.max = '55'; aInput.step = '1'; aInput.value = String(tailOffsets.angleDeltaDeg); }
     if (xVal) xVal.textContent = `${tailOffsets.xOffsetMeters > 0 ? '+' : ''}${tailOffsets.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${tailOffsets.dirDeltaDeg > 0 ? '+' : ''}${tailOffsets.dirDeltaDeg}°`;
     if (aVal) aVal.textContent = `${tailOffsets.angleDeltaDeg > 0 ? '+' : ''}${tailOffsets.angleDeltaDeg}°`;
   } else if (cameraMode === 'free') {
     if (xInput) { xInput.min = '-250'; xInput.max = '250'; xInput.step = '5'; xInput.value = String(freeCamState.xOffsetMeters); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
-    if (aInput) { aInput.min = '0'; aInput.max = '80'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
+    if (aInput) { aInput.min = '0'; aInput.max = '85'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
     if (xVal) xVal.textContent = `${freeCamState.xOffsetMeters > 0 ? '+' : ''}${freeCamState.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
@@ -1009,7 +1009,7 @@ map.on('moveend', () => {
   if (!isProgrammaticCameraMove && selectedFlight && show3DModel && cameraMode === 'free') {
     freeCamState.zoom = Number(map.getZoom().toFixed(2));
     freeCamState.bearing = normalizeBearingDeg(map.getBearing());
-    freeCamState.pitch = Math.round(map.getPitch());
+    freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 85);
     syncCameraSliderUI();
   }
 });
@@ -1699,11 +1699,11 @@ function handleCameraSliderChange(e) {
   if (cameraMode === 'tail') {
     if (input.id === 'cam-dist-slider') tailOffsets.xOffsetMeters = Math.round(val);
     if (input.id === 'cam-dir-slider') tailOffsets.dirDeltaDeg = normalizeSignedAngleDeg(val);
-    if (input.id === 'cam-angle-slider') tailOffsets.angleDeltaDeg = Math.round(val);
+    if (input.id === 'cam-angle-slider') tailOffsets.angleDeltaDeg = clampVal(Math.round(val), -55, 55);
   } else if (cameraMode === 'free') {
     if (input.id === 'cam-dist-slider') freeCamState.xOffsetMeters = Math.round(val);
     if (input.id === 'cam-dir-slider') freeCamState.bearing = normalizeBearingDeg(val);
-    if (input.id === 'cam-angle-slider') freeCamState.pitch = Math.round(val);
+    if (input.id === 'cam-angle-slider') freeCamState.pitch = clampVal(Math.round(val), 0, 85);
   }
 
   syncCameraSliderUI();
@@ -1777,7 +1777,7 @@ document.addEventListener('click', (e) => {
   if (mode === 'free') {
     freeCamState.zoom = clampVal(Number(map.getZoom().toFixed(1)) || 15.0, 11.5, 18.0);
     freeCamState.bearing = normalizeBearingDeg(map.getBearing());
-    freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 80);
+    freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 85);
   }
   syncCameraModeButtons();
   syncCameraSliderUI();
