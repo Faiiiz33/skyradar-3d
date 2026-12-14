@@ -12,6 +12,10 @@ if (!mapboxgl.accessToken) {
   console.error('window.MAPBOX_TOKEN is empty. Check config.js.');
 }
 
+const OPENSKY_STATES_URL = 'https://opensky-network.org/api/states/all';
+const VIEWPORT_FETCH_DEBOUNCE_MS = 700;
+const MIN_OPENSKY_REQUEST_GAP_MS = 3500;
+
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 const MODEL_NOSE_OFFSETS = {
@@ -110,6 +114,8 @@ const LIVE_POLL_INTERVAL_MS = 12000;
 const MAX_LIVE_FLIGHTS = 1200;
 const FEET_TO_METERS = 0.3048;
 const KNOTS_TO_MPS = 0.514444;
+const MPS_TO_KNOTS = 1 / 0.514444;
+const MPS_TO_FPM = 196.850394;
 const EARTH_RADIUS_M = 6371000;
 
 const GROUND_THRESHOLD_M = 25;
@@ -298,29 +304,6 @@ const KNOWN_AIRPORTS = [
   { code: 'CYYZ', iata: 'YYZ', name: 'Toronto Pearson', city: 'Toronto', lat: 43.677, lon: -79.631 },
   { code: 'MMMX', iata: 'MEX', name: 'Mexico City Benito Juarez', city: 'Mexico City', lat: 19.436, lon: -99.072 },
   { code: 'SBGR', iata: 'GRU', name: 'Sao Paulo Guarulhos', city: 'Sao Paulo', lat: -23.435, lon: -46.473 }
-];
-
-const REGIONS = [
-  { id: 'east-us', label: 'East US', center: [-77.0, 38.0], zoom: 4.3, hubs: [{ lat: 40.641, lon: -73.778, dist: 250 }, { lat: 38.944, lon: -77.456, dist: 250 }, { lat: 33.64, lon: -84.427, dist: 250 }, { lat: 25.795, lon: -80.29, dist: 250 }] },
-  { id: 'central-us', label: 'Central US', center: [-94.0, 38.5], zoom: 4.2, hubs: [{ lat: 41.978, lon: -87.904, dist: 250 }, { lat: 32.897, lon: -97.038, dist: 250 }, { lat: 29.984, lon: -95.341, dist: 250 }, { lat: 39.861, lon: -104.673, dist: 250 }] },
-  { id: 'west-us', label: 'West US', center: [-118.5, 39.5], zoom: 4.2, hubs: [{ lat: 33.942, lon: -118.408, dist: 250 }, { lat: 37.619, lon: -122.375, dist: 250 }, { lat: 33.434, lon: -112.012, dist: 250 }, { lat: 47.449, lon: -122.309, dist: 250 }] },
-  { id: 'canada', label: 'Canada', center: [-102.0, 52.0], zoom: 3.4, hubs: [{ lat: 43.677, lon: -79.631, dist: 250 }, { lat: 45.47, lon: -73.741, dist: 250 }, { lat: 51.114, lon: -114.02, dist: 250 }, { lat: 49.195, lon: -123.182, dist: 250 }, { lat: 53.31, lon: -113.58, dist: 250 }] },
-  { id: 'mexico', label: 'Mexico', center: [-101.5, 22.5], zoom: 4.4, hubs: [{ lat: 19.436, lon: -99.072, dist: 250 }, { lat: 20.522, lon: -103.311, dist: 250 }, { lat: 25.778, lon: -100.107, dist: 250 }, { lat: 21.037, lon: -86.877, dist: 250 }, { lat: 20.677, lon: -105.254, dist: 250 }] },
-  { id: 'sa', label: 'SA', center: [-58.0, -18.0], zoom: 3.3, hubs: [{ lat: -23.435, lon: -46.473, dist: 250 }, { lat: -22.81, lon: -43.25, dist: 250 }, { lat: -15.871, lon: -47.919, dist: 250 }, { lat: -3.776, lon: -38.532, dist: 250 }, { lat: -34.822, lon: -58.536, dist: 250 }, { lat: -33.393, lon: -70.786, dist: 250 }, { lat: -12.022, lon: -77.114, dist: 250 }, { lat: 4.702, lon: -74.147, dist: 250 }] },
-  { id: 'west-europe', label: 'W. Europe', center: [-1.5, 49.5], zoom: 4.6, hubs: [{ lat: 51.5, lon: -0.12, dist: 250 }, { lat: 53.421, lon: -6.27, dist: 250 }, { lat: 48.856, lon: 2.352, dist: 250 }, { lat: 45.726, lon: 5.091, dist: 250 }] },
-  { id: 'central-europe', label: 'Central Eur.', center: [9.5, 49.0], zoom: 4.7, hubs: [{ lat: 50.11, lon: 8.68, dist: 250 }, { lat: 52.308, lon: 4.764, dist: 250 }, { lat: 48.11, lon: 16.57, dist: 250 }, { lat: 47.458, lon: 8.548, dist: 250 }] },
-  { id: 'east-europe', label: 'E. Europe', center: [23.0, 50.0], zoom: 4.3, hubs: [{ lat: 52.166, lon: 20.967, dist: 250 }, { lat: 50.088, lon: 14.421, dist: 250 }, { lat: 47.437, lon: 19.261, dist: 250 }, { lat: 44.571, lon: 26.085, dist: 250 }] },
-  { id: 'nordics', label: 'Nordics', center: [15.0, 60.5], zoom: 4.1, hubs: [{ lat: 59.651, lon: 17.918, dist: 250 }, { lat: 60.317, lon: 24.963, dist: 250 }, { lat: 60.194, lon: 11.1, dist: 250 }, { lat: 55.618, lon: 12.656, dist: 250 }] },
-  { id: 'iberia-med', label: 'Iberia & Med', center: [6.0, 40.5], zoom: 4.4, hubs: [{ lat: 40.493, lon: -3.566, dist: 250 }, { lat: 41.297, lon: 2.078, dist: 250 }, { lat: 38.774, lon: -9.134, dist: 250 }, { lat: 41.8, lon: 12.238, dist: 250 }, { lat: 37.936, lon: 23.944, dist: 250 }] },
-  { id: 'west-africa', label: 'W. Africa', center: [2.5, 9.0], zoom: 4.4, hubs: [{ lat: 9.007, lon: 7.263, dist: 250 }, { lat: 6.577, lon: 3.321, dist: 250 }, { lat: 5.605, lon: -0.167, dist: 250 }, { lat: 14.74, lon: -17.49, dist: 250 }] },
-  { id: 'east-africa', label: 'E. Africa', center: [36.0, 1.0], zoom: 4.3, hubs: [{ lat: -1.319, lon: 36.927, dist: 250 }, { lat: 8.978, lon: 38.799, dist: 250 }, { lat: -6.878, lon: 39.203, dist: 250 }, { lat: 0.542, lon: 32.444, dist: 250 }] },
-  { id: 'south-africa', label: 'S. Africa', center: [25.0, -26.0], zoom: 4.3, hubs: [{ lat: -26.139, lon: 28.246, dist: 250 }, { lat: -33.971, lon: 18.602, dist: 250 }, { lat: -29.614, lon: 31.119, dist: 250 }] },
-  { id: 'north-africa', label: 'N. Africa', center: [15.0, 29.0], zoom: 4.0, hubs: [{ lat: 30.121, lon: 31.405, dist: 250 }, { lat: 33.367, lon: -7.59, dist: 250 }, { lat: 36.851, lon: 10.227, dist: 250 }, { lat: 36.691, lon: 3.215, dist: 250 }] },
-  { id: 'me', label: 'Middle East', center: [46.5, 25.5], zoom: 4.3, hubs: [{ lat: 26.271, lon: 50.634, dist: 200 }, { lat: 23.593, lon: 58.284, dist: 200 }, { lat: 31.973, lon: 35.993, dist: 200 }, { lat: 33.821, lon: 35.488, dist: 200 }] },
-  { id: 'indian-subcontinent', label: 'Indian Sub.', center: [78.5, 21.0], zoom: 4.1, hubs: [{ lat: 26.824, lon: 75.812, dist: 220 }, { lat: 23.077, lon: 72.635, dist: 220 }, { lat: 17.24, lon: 78.429, dist: 220 }, { lat: 12.994, lon: 80.171, dist: 220 }, { lat: 6.927, lon: 79.861, dist: 220 }, { lat: 27.696, lon: 85.359, dist: 220 }] },
-  { id: 'asia-patches', label: 'Asia Patches', center: [104.0, 22.0], zoom: 3.7, hubs: [{ lat: 41.275, lon: 69.281, dist: 220 }, { lat: 21.028, lon: 105.854, dist: 220 }, { lat: 16.907, lon: 96.133, dist: 220 }, { lat: 34.693, lon: 135.502, dist: 220 }, { lat: 30.572, lon: 104.066, dist: 220 }, { lat: 15.87, lon: 108.33, dist: 220 }] },
-  { id: 'se-asia', label: 'SE Asia', center: [106.0, 6.0], zoom: 4.0, hubs: [{ lat: 2.745, lon: 101.71, dist: 220 }, { lat: 13.69, lon: 100.75, dist: 220 }, { lat: -6.125, lon: 106.656, dist: 220 }, { lat: 14.508, lon: 121.019, dist: 220 }] },
-  { id: 'east-asia', label: 'East Asia', center: [122.0, 29.0], zoom: 3.8, hubs: [{ lat: 37.46, lon: 126.441, dist: 220 }, { lat: 31.144, lon: 121.808, dist: 220 }, { lat: 23.392, lon: 113.299, dist: 220 }, { lat: 25.077, lon: 121.233, dist: 220 }] }
 ];
 
 function isMobileViewport() {
@@ -528,7 +511,54 @@ function getFilteredFlights() {
   });
 }
 
-function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
+function normalizeOpenSkyStateArray(state, fetchedAtMs) {
+  if (!Array.isArray(state)) return null;
+  const icao24 = typeof state[0] === 'string' ? state[0].trim().toUpperCase() : '';
+  const lon = state[5] == null ? NaN : Number(state[5]);
+  const lat = state[6] == null ? NaN : Number(state[6]);
+  if (!icao24 || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+  const callsign = typeof state[1] === 'string' && state[1].trim() ? state[1].trim() : icao24;
+  const originCountry = typeof state[2] === 'string' && state[2].trim() ? state[2].trim() : 'Unknown';
+  const onGround = Boolean(state[8]);
+  const baroAltM = state[7] == null ? null : Number(state[7]);
+  const geoAltM = state[13] == null ? null : Number(state[13]);
+  const chosenAltM = onGround
+    ? 0
+    : Number.isFinite(baroAltM)
+      ? Math.max(0, Math.round(baroAltM))
+      : Number.isFinite(geoAltM)
+        ? Math.max(0, Math.round(geoAltM))
+        : 3000;
+
+  const velMps = state[9] == null ? null : Number(state[9]);
+  const speedKnots = Number.isFinite(velMps) ? Math.max(0, Math.round(velMps * MPS_TO_KNOTS)) : 420;
+  const heading = state[10] == null || !Number.isFinite(Number(state[10]))
+    ? 0
+    : ((Math.round(Number(state[10])) % 360) + 360) % 360;
+  const vRateMps = state[11] == null ? 0 : Number(state[11]);
+  const verticalRateFpm = onGround || !Number.isFinite(vRateMps) ? 0 : Math.round(vRateMps * MPS_TO_FPM);
+  const squawk = typeof state[14] === 'string' && state[14].trim() ? state[14].trim() : 'N/A';
+
+  return normalizeFlight(
+    {
+      hex: icao24,
+      callsign,
+      originCountry,
+      lng: lon,
+      lat,
+      alt: chosenAltM,
+      on_ground: onGround,
+      speedKnots,
+      heading,
+      verticalRateFpm,
+      squawk
+    },
+    fetchedAtMs
+  );
+}
+
+function normalizeFlight(raw, fetchedAtMs = Date.now()) {
   const lng = Number(raw.lng ?? raw.longitude ?? raw.lon);
   const lat = Number(raw.lat ?? raw.latitude);
 
@@ -576,7 +606,6 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
     maker: details.maker,
     model: details.model,
     airline: reg !== 'N/A' ? `Reg ${reg} • ${details.model}` : `${details.maker} ${details.model}`,
-    regionId,
     lng,
     lat,
     baseLng: lng,
@@ -713,8 +742,6 @@ function getFlightProgressAndRoute(flight, currentPos) {
 }
 
 let flights = [];
-const activeRegionIds = new Set();
-let customPoints = [];
 let selectedFlight = null;
 let show3DModel = false;
 let cameraMode = 'tail';
@@ -725,7 +752,9 @@ const freeCamState = { zoom: 14.8, bearing: 0, pitch: 45, xOffsetMeters: 0 };
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
+let viewportFetchTimer = null;
 let isFetching = false;
+let lastOpenSkyFetchMs = 0;
 let lastHudTickMs = 0;
 let lastGeoJsonSyncMs = 0;
 let lastCamUpdateMs = 0;
@@ -1009,11 +1038,46 @@ function syncCameraSliderUI() {
   } else if (cameraMode === 'free') {
     if (xInput) { xInput.min = '-1000'; xInput.max = '1000'; xInput.step = '10'; xInput.value = String(freeCamState.xOffsetMeters); }
     if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
-    if (aInput) { aInput.min = '0'; aInput.max = '85'; dInput.step = '1'; dInput.value = String(freeCamState.pitch); }
+    if (aInput) { aInput.min = '0'; aInput.max = '85'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
     if (xVal) xVal.textContent = `${freeCamState.xOffsetMeters > 0 ? '+' : ''}${freeCamState.xOffsetMeters}m X`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
   }
+}
+
+function getCurrentViewportBounds() {
+  if (!map || typeof map.getBounds !== 'function') return null;
+  const bounds = map.getBounds();
+  if (!bounds) return null;
+  const sw = bounds.getSouthWest();
+  const ne = bounds.getNorthEast();
+
+  let lamin = clampVal(sw.lat, -90, 90);
+  let lamax = clampVal(ne.lat, -90, 90);
+  if (lamin > lamax) {
+    const tmp = lamin;
+    lamin = lamax;
+    lamax = tmp;
+  }
+
+  // If the user is zoomed out across the dateline/whole globe, clamp to a valid span
+  const crossesDateline = sw.lng > ne.lng;
+  const lomin = crossesDateline ? -180 : clampVal(sw.lng, -180, 180);
+  const lomax = crossesDateline ? 180 : clampVal(ne.lng, -180, 180);
+
+  return {
+    lamin: lamin.toFixed(2),
+    lomin: lomin.toFixed(2),
+    lamax: lamax.toFixed(2),
+    lomax: lomax.toFixed(2)
+  };
+}
+
+function scheduleViewportFetch(delayMs = VIEWPORT_FETCH_DEBOUNCE_MS) {
+  clearTimeout(viewportFetchTimer);
+  viewportFetchTimer = setTimeout(() => {
+    fetchViewportFlights(false);
+  }, delayMs);
 }
 
 map.on('moveend', () => {
@@ -1022,6 +1086,11 @@ map.on('moveend', () => {
     freeCamState.bearing = normalizeBearingDeg(map.getBearing());
     freeCamState.pitch = clampVal(Math.round(map.getPitch()), 0, 85);
     syncCameraSliderUI();
+    return;
+  }
+
+  if (!isProgrammaticCameraMove && !show3DModel && styleReady && !isLivePaused) {
+    scheduleViewportFetch(VIEWPORT_FETCH_DEBOUNCE_MS);
   }
 });
 
@@ -1321,7 +1390,7 @@ function updateTopRightStatus(msg = '') {
     statusEl.textContent = msg;
     return;
   }
-  const activeNames = REGIONS.filter((r) => activeRegionIds.has(r.id)).map((r) => r.label);
+
   const filtered = getFilteredFlights();
   const hasFilter = Boolean(
     routeFromQuery.trim() ||
@@ -1332,18 +1401,10 @@ function updateTopRightStatus(msg = '') {
 
   const countText = hasFilter
     ? `${filtered.length}/${flights.length} shown`
-    : `${flights.length} flights`;
+    : `${flights.length} flights in view`;
   const pauseText = isLivePaused ? ' • PAUSED' : '';
 
-  const sourceParts = [];
-  if (activeNames.length > 0) sourceParts.push(activeNames.join(', '));
-  if (customPoints.length > 0) sourceParts.push(`${customPoints.length} spot(s)`);
-
-  if (sourceParts.length === 0 && flights.length === 0) {
-    statusEl.textContent = `Pick region or tap map${pauseText}`;
-  } else {
-    statusEl.textContent = `${countText}${sourceParts.length ? ` • ${sourceParts.join(' + ')}` : ''}${pauseText}`;
-  }
+  statusEl.textContent = `${countText}${pauseText}`;
 }
 
 function setAttributesDrawerOpen(isOpen) {
@@ -1507,32 +1568,20 @@ function ensureTopRightRegionDropdown() {
   panel.style.color = '#f8fafc';
   panel.style.fontFamily = 'system-ui, -apple-system, sans-serif';
 
-  const optionsHtml = REGIONS.map(
-    (r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`
-  ).join('');
-
   panel.innerHTML = `
     <button id="search-dropdown-toggle" type="button" style="display:flex;align-items:center;justify-content:space-between;gap:4px;width:100%;background:transparent;border:none;padding:2px 0;color:#38bdf8;font-size:10px;text-transform:uppercase;letter-spacing:0.06em;font-weight:700;cursor:pointer;touch-action:manipulation;">
-      <span>Search &amp; Region</span>
+      <span>Live View &amp; Filter</span>
       <span id="search-dropdown-arrow" style="color:#94a3b8;font-size:10px;">${isSearchOpen ? '▲' : '▼'}</span>
     </button>
 
     <div id="tr-search-collapsible" style="display:${isSearchOpen ? 'flex' : 'none'};flex-direction:column;margin-top:6px;">
       <div style="display:flex;gap:3px;margin-bottom:5px;flex-wrap:wrap;">
-        <button id="qol-refresh-btn" type="button" title="Refresh now (R)" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.25);color:#bae6fd;font-size:9px;cursor:pointer;">Sync</button>
+        <button id="qol-refresh-btn" type="button" title="Refresh current view (R)" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.25);color:#bae6fd;font-size:9px;cursor:pointer;">Sync</button>
         <button id="qol-pause-btn" type="button" title="Pause/resume polling" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:9px;cursor:pointer;">Pause</button>
-        <button id="tr-region-clear" type="button" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:9px;cursor:pointer;">Clear</button>
+        <button id="tr-region-clear" type="button" title="Clear loaded flights" style="padding:2px 5px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:9px;cursor:pointer;">Clear</button>
       </div>
 
-      <select
-        id="tr-region-select"
-        style="width:100%;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#f8fafc;font-size:11px;font-weight:600;cursor:pointer;outline:none;"
-      >
-        <option value="">-- Choose region --</option>
-        ${optionsHtml}
-      </select>
-
-      <div id="tr-region-status" style="margin-top:4px;font-size:10px;color:#94a3b8;line-height:1.25;"></div>
+      <div id="tr-region-status" style="margin-top:2px;font-size:10px;color:#94a3b8;line-height:1.25;"></div>
 
       <div style="margin-top:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:4px;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
@@ -1605,33 +1654,17 @@ function ensureTopRightRegionDropdown() {
     });
   }
 
-  const selectEl = document.getElementById('tr-region-select');
-  selectEl?.addEventListener('change', (e) => {
-    const regionId = e.target.value;
-    if (!regionId) return;
-    const region = REGIONS.find((r) => r.id === regionId);
-    if (!region) return;
-
-    activeRegionIds.add(region.id);
-    map.flyTo({ center: region.center, zoom: region.zoom, duration: 850 });
-    fetchPointsForSource(region.hubs, region.id, region.label);
-    updateTopRightStatus();
-  });
-
   document.getElementById('tr-region-clear')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    activeRegionIds.clear();
-    customPoints = [];
     flights = [];
-    if (selectEl) selectEl.value = '';
     clearSelectedFlight();
     syncPlaneSymbolLayer();
     renderSearchMatchesList();
-    updateTopRightStatus();
+    updateTopRightStatus('Cleared view');
   });
 
   document.getElementById('qol-refresh-btn')?.addEventListener('click', () => {
-    refreshActiveSources(true);
+    fetchViewportFlights(true);
   });
 
   document.getElementById('qol-pause-btn')?.addEventListener('click', (e) => {
@@ -1639,6 +1672,9 @@ function ensureTopRightRegionDropdown() {
     e.currentTarget.textContent = isLivePaused ? 'Resume' : 'Pause';
     e.currentTarget.style.borderColor = isLivePaused ? '#f59e0b' : 'rgba(148,163,184,0.35)';
     updateTopRightStatus();
+    if (!isLivePaused) {
+      fetchViewportFlights(false);
+    }
   });
 
   document.getElementById('qol-units-btn')?.addEventListener('click', (e) => {
@@ -1838,7 +1874,7 @@ document.addEventListener('keydown', (e) => {
     setAttributesDrawerOpen(false);
     if (selectedFlight) clearSelectedFlight();
   } else if ((e.key === 'r' || e.key === 'R') && !isTyping) {
-    refreshActiveSources(true);
+    fetchViewportFlights(true);
   } else if (e.key === '3' && !isTyping && selectedFlight) {
     document.getElementById('toggle-3d-btn')?.click();
   }
@@ -2201,14 +2237,16 @@ function stepLiveMotion(nowMs) {
   requestAnimationFrame(stepLiveMotion);
 }
 
-function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 'custom') {
-  if (!Array.isArray(incomingFlights) || incomingFlights.length === 0) return;
+function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
+  if (!Array.isArray(incomingFlights)) return;
 
   const normalized = incomingFlights
-    .map((raw) => normalizeFlight(raw, fetchedAtMs, regionId))
-    .filter((f) => Number.isFinite(f.lng) && Number.isFinite(f.lat));
-
-  if (normalized.length === 0) return;
+    .map((raw) =>
+      Array.isArray(raw)
+        ? normalizeOpenSkyStateArray(raw, fetchedAtMs)
+        : normalizeFlight(raw, fetchedAtMs)
+    )
+    .filter((f) => f && Number.isFinite(f.lng) && Number.isFinite(f.lat));
 
   const byId = new Map();
   flights.forEach((f) => byId.set(f.id, f));
@@ -2221,7 +2259,6 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
       f.destinationName = existing.destinationName || f.destinationName;
       f.fromCoords = existing.fromCoords || f.fromCoords;
       f.toCoords = existing.toCoords || f.toCoords;
-      f.regionId = existing.regionId || f.regionId;
     }
     byId.set(f.id, f);
   });
@@ -2257,73 +2294,64 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
   }
 }
 
-async function fetchSinglePoint(pt) {
-  const params = new URLSearchParams({
-    lat: Number(pt.lat).toFixed(3),
-    lon: Number(pt.lon).toFixed(3),
-    dist: String(pt.dist || 250)
-  });
-  const res = await fetch(`/api/flights?${params.toString()}`, {
-    cache: 'no-store',
-    signal: AbortSignal.timeout(9500)
-  });
-  if (!res.ok) return [];
-  const data = await res.json();
-  return Array.isArray(data?.ac) ? data.ac : [];
-}
-
-async function fetchPointsForSource(points, regionId, labelText) {
-  if (!styleReady || isFetching || !Array.isArray(points) || points.length === 0) return;
-  isFetching = true;
-  updateTopRightStatus(`Loading ${labelText}...`);
-
-  try {
-    const results = await Promise.all(
-      points.map((pt) => fetchSinglePoint(pt).catch(() => []))
-    );
-    const collected = results.flat();
-
-    if (collected.length > 0) {
-      mergeFlightsData(collected, Date.now(), regionId);
-    } else {
-      updateTopRightStatus(`No flights for ${labelText}`);
-    }
-  } catch (err) {
-    console.warn('Region/point fetch failed:', err.message);
-    updateTopRightStatus(`Error loading ${labelText}`);
-  } finally {
-    isFetching = false;
-  }
-}
-
-async function refreshActiveSources(force = false) {
+async function fetchViewportFlights(force = false) {
   if (!styleReady || isFetching) return;
   if (isLivePaused && !force) return;
 
-  const activePoints = [];
-  REGIONS.forEach((region) => {
-    if (activeRegionIds.has(region.id)) {
-      region.hubs.forEach((pt) => activePoints.push({ pt, regionId: region.id }));
-    }
-  });
-  customPoints.slice(-4).forEach((pt) => {
-    activePoints.push({ pt, regionId: 'custom' });
-  });
+  const bounds = getCurrentViewportBounds();
+  if (!bounds) return;
 
-  if (activePoints.length === 0) return;
+  const now = Date.now();
+  if (!force && now - lastOpenSkyFetchMs < MIN_OPENSKY_REQUEST_GAP_MS) {
+    scheduleViewportFetch(MIN_OPENSKY_REQUEST_GAP_MS - (now - lastOpenSkyFetchMs) + 100);
+    return;
+  }
 
   isFetching = true;
-  if (force) updateTopRightStatus('Syncing...');
+  lastOpenSkyFetchMs = now;
+  updateTopRightStatus('Loading view...');
+
   try {
-    for (const item of activePoints) {
-      const ac = await fetchSinglePoint(item.pt).catch(() => []);
-      if (ac.length > 0) {
-        mergeFlightsData(ac, Date.now(), item.regionId);
+    const params = new URLSearchParams(bounds);
+    const url = `${OPENSKY_STATES_URL}?${params.toString()}`;
+    const res = await fetch(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000)
+    });
+
+    if (!res.ok) {
+      throw new Error(`OpenSky HTTP ${res.status}`);
+    }
+
+    const data = await res.json();
+    const rawStates = Array.isArray(data?.states) ? data.states : [];
+    const parsed = rawStates
+      .map((s) => normalizeOpenSkyStateArray(s, Date.now()))
+      .filter(Boolean);
+
+    flights = parsed.slice(-MAX_LIVE_FLIGHTS);
+    if (selectedFlight) {
+      const stillPresent = flights.find((f) => f.id === selectedFlight.id);
+      if (stillPresent) {
+        selectedFlight = {
+          ...stillPresent,
+          originIcao: stillPresent.originIcao || selectedFlight.originIcao,
+          destinationIcao: stillPresent.destinationIcao || selectedFlight.destinationIcao,
+          originName: stillPresent.originName || selectedFlight.originName,
+          destinationName: stillPresent.destinationName || selectedFlight.destinationName
+        };
       }
     }
+
+    syncPlaneSymbolLayer();
+    syncFlightPathsLayer();
+    renderSearchMatchesList();
+    updateTopRightStatus(parsed.length === 0 ? 'No flights in view' : '');
+  } catch (err) {
+    console.warn('Viewport OpenSky fetch failed:', err?.message || err);
+    updateTopRightStatus('OpenSky view error');
   } finally {
     isFetching = false;
-    updateTopRightStatus();
   }
 }
 
@@ -2338,18 +2366,8 @@ map.on('click', (e) => {
     const found = flights.find((f) => f.id === id);
     if (found) {
       selectFlight(found);
-      return;
     }
   }
-
-  const { lng, lat } = e.lngLat;
-  const distNm = map.getZoom() > 6 ? 150 : 250;
-  const label = `${lat.toFixed(1)}°, ${lng.toFixed(1)}°`;
-  const exists = customPoints.some((p) => haversineMeters(p.lat, p.lon, lat, lng) < 120000);
-  if (!exists) {
-    customPoints.push({ lat, lon: lng, dist: distNm, label });
-  }
-  fetchPointsForSource([{ lat, lon: lng, dist: distNm }], 'custom', label);
 });
 
 map.on('style.load', () => {
@@ -2456,10 +2474,15 @@ map.on('style.load', () => {
 
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
+  fetchViewportFlights(true);
 
   if (!livePollTimer) {
-    livePollTimer = setInterval(() => refreshActiveSources(false), LIVE_POLL_INTERVAL_MS);
+    livePollTimer = setInterval(() => {
+      if (!isLivePaused && !show3DModel) {
+        fetchViewportFlights(false);
+      }
+    }, LIVE_POLL_INTERVAL_MS);
   }
-});
 
-requestAnimationFrame(stepLiveMotion);
+  requestAnimationFrame(stepLiveMotion);
+});
