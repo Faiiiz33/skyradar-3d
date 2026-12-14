@@ -1,12 +1,12 @@
-const ALL_HUBS = [
-  { name: 'europe', lat: 50.5, lon: 8.5, dist: 250 },
-  { name: 'middle-east', lat: 25.2, lon: 55.3, dist: 250 },
-  { name: 'us-east', lat: 40.6, lon: -73.8, dist: 250 },
-  { name: 'west-africa', lat: 9.007, lon: 7.263, dist: 250 },
-  { name: 'east-asia', lat: 35.6, lon: 139.7, dist: 250 }
+const GLOBAL_SWEEP_POINTS = [
+  { lat: 9.007, lon: 7.263, dist: 250 },   // West Africa / Abuja
+  { lat: 48.856, lon: 2.352, dist: 250 },  // Paris / Western Europe
+  { lat: 25.253, lon: 55.365, dist: 250 },  // UAE / Gulf
+  { lat: 40.641, lon: -73.778, dist: 250 }, // US East Coast
+  { lat: 35.676, lon: 139.65, dist: 250 }   // East Asia
 ];
 
-let extraCursor = 3;
+let sweepIndex = 0;
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -16,40 +16,54 @@ export default async function handler(req, res) {
     'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
-  const isInit = req.query?.init === '1';
-  const hubsToQuery = isInit
-    ? ALL_HUBS.slice(0, 3)
-    : [ALL_HUBS[extraCursor % ALL_HUBS.length]];
+  const rawLat = Number(req.query?.lat);
+  const rawLon = Number(req.query?.lon);
+  const rawDist = Number(req.query?.dist);
+  const globalMode = req.query?.global === '1';
 
-  if (!isInit) {
-    extraCursor = (extraCursor + 1) % ALL_HUBS.length;
+  const targets = [];
+
+  if (Number.isFinite(rawLat) && Number.isFinite(rawLon)) {
+    const clampedLat = Math.min(85, Math.max(-85, rawLat));
+    const clampedLon = ((((rawLon + 180) % 360) + 360) % 360) - 180;
+    const clampedDist = Number.isFinite(rawDist)
+      ? Math.min(250, Math.max(40, Math.round(rawDist)))
+      : 250;
+    targets.push({ lat: clampedLat, lon: clampedLon, dist: clampedDist });
   }
 
-  async function fetchHub(hub) {
+  if (globalMode || targets.length === 0) {
+    const primary = GLOBAL_SWEEP_POINTS[sweepIndex % GLOBAL_SWEEP_POINTS.length];
+    const secondary = GLOBAL_SWEEP_POINTS[(sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length];
+    sweepIndex = (sweepIndex + 1) % GLOBAL_SWEEP_POINTS.length;
+    targets.push(primary, secondary);
+  }
+
+  async function fetchPoint(pt) {
     const urls = [
-      `https://api.adsb.lol/v2/point/${hub.lat}/${hub.lon}/${hub.dist}`,
-      `https://opendata.adsb.fi/api/v3/lat/${hub.lat}/lon/${hub.lon}/dist/${hub.dist}`
+      `https://api.adsb.lol/v2/point/${pt.lat.toFixed(3)}/${pt.lon.toFixed(3)}/${pt.dist}`,
+      `https://opendata.adsb.fi/api/v3/lat/${pt.lat.toFixed(3)}/lon/${pt.lon.toFixed(3)}/dist/${pt.dist}`
     ];
 
     for (const url of urls) {
       try {
         const response = await fetch(url, {
           headers,
-          signal: AbortSignal.timeout(3500)
+          signal: AbortSignal.timeout(4500)
         });
         if (!response.ok) continue;
 
         const data = await response.json();
         if (!Array.isArray(data?.ac)) continue;
 
-        const filtered = data.ac
+        const items = data.ac
           .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
-          .slice(0, 20)
+          .slice(0, 30)
           .map((item) => ({
             hex: item.hex,
             flight: item.flight,
             r: item.r,
-            t: 'A320',
+            t: item.t || 'A320',
             lat: item.lat,
             lon: item.lon,
             alt_baro: item.alt_baro,
@@ -60,28 +74,27 @@ export default async function handler(req, res) {
             squawk: item.squawk
           }));
 
-        if (filtered.length > 0) return filtered;
+        if (items.length > 0) return items;
       } catch {
-        // Try backup source
+        // Try fallback URL
       }
     }
     return [];
   }
 
-  const results = await Promise.all(hubsToQuery.map(fetchHub));
+  const lists = await Promise.all(targets.map(fetchPoint));
   const seen = new Set();
   const ac = [];
 
-  const maxLen = Math.max(...results.map((r) => r.length), 0);
-  for (let i = 0; i < maxLen && ac.length < 60; i++) {
-    for (let h = 0; h < results.length && ac.length < 60; h++) {
-      const item = results[h][i];
-      if (!item) continue;
-      const key = String(item.hex || `${item.lat}_${item.lon}`).trim();
+  for (const list of lists) {
+    for (const item of list) {
+      const key = String(item.hex || `${item.lat}_${item.lon}_${item.flight || ''}`).trim();
       if (seen.has(key)) continue;
       seen.add(key);
       ac.push(item);
+      if (ac.length >= 60) break;
     }
+    if (ac.length >= 60) break;
   }
 
   return res.status(200).json({ ac, fetchedAt: Date.now() });

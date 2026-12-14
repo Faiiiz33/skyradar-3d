@@ -119,8 +119,8 @@ function normalizeFlight(raw, fetchedAtMs = Date.now()) {
     hex,
     callsign,
     reg: reg || 'ADS-B',
-    aircraftType: 'A320',
-    airline: reg ? `Reg ${reg} • A320` : 'Live ADS-B • A320',
+    aircraftType: raw.t ? String(raw.t).trim() : 'A320',
+    airline: reg ? `Reg ${reg} • ${raw.t || 'A320'}` : `Live ADS-B • ${raw.t || 'A320'}`,
     lng,
     lat,
     baseLng: lng,
@@ -230,8 +230,8 @@ let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
+let moveDebounceTimer = null;
 let isFetchingFlights = false;
-let hasDoneInitialFetch = false;
 let lastHudTickMs = 0;
 
 const markerElementsById = new Map();
@@ -326,8 +326,8 @@ function syncFlightPathsLayer() {
 const map = new mapboxgl.Map({
   container: 'map',
   style: 'mapbox://styles/mapbox/standard',
-  center: [12.0, 24.0],
-  zoom: 2.0,
+  center: [12.0, 22.0],
+  zoom: 2.2,
   pitch: 25,
   bearing: 0,
   antialias: true
@@ -336,6 +336,7 @@ const map = new mapboxgl.Map({
 let lastMapErrorMsg = '';
 map.on('error', (e) => {
   const msg = e?.error?.message || String(e);
+  if (msg.includes('mapbox-terrain-dem-v1')) return;
   if (msg !== lastMapErrorMsg) {
     lastMapErrorMsg = msg;
     console.warn('Mapbox notice:', msg);
@@ -585,7 +586,6 @@ function selectFlight(flight) {
     lat: livePos.lat
   };
 
-  // Completely remove the 2D badge for the selected plane while 3D model is active
   removeMarkerById(selectedFlight.id);
   syncFlightMarkers(flights);
 
@@ -778,8 +778,19 @@ async function fetchLiveFlights() {
   isFetchingFlights = true;
 
   try {
-    const query = hasDoneInitialFetch ? '/api/flights' : '/api/flights?init=1';
-    const res = await fetch(query, {
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const distNm = zoom < 4.5 ? 250 : Math.min(250, Math.max(60, Math.round(900 / Math.pow(2, zoom - 4))));
+    const globalFlag = zoom < 4.5 ? '1' : '0';
+
+    const params = new URLSearchParams({
+      lat: center.lat.toFixed(3),
+      lon: center.lng.toFixed(3),
+      dist: String(distNm),
+      global: globalFlag
+    });
+
+    const res = await fetch(`/api/flights?${params.toString()}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(9500)
     });
@@ -795,7 +806,6 @@ async function fetchLiveFlights() {
     );
 
     if (liveItems.length > 0) {
-      hasDoneInitialFetch = true;
       mergeFlightsData(liveItems, Number(data.fetchedAt) || Date.now());
     }
   } catch (err) {
@@ -804,6 +814,12 @@ async function fetchLiveFlights() {
     isFetchingFlights = false;
   }
 }
+
+map.on('moveend', () => {
+  if (!styleReady) return;
+  clearTimeout(moveDebounceTimer);
+  moveDebounceTimer = setTimeout(fetchLiveFlights, 500);
+});
 
 map.on('style.load', () => {
   styleReady = true;
