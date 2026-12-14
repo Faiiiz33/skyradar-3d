@@ -14,9 +14,16 @@
   {
     "imports": {
       "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+      "@vercel/analytics": "./node_modules/@vercel/analytics/dist/index.mjs"
     }
   }
+  </script>
+
+  <!-- Vercel Web Analytics -->
+  <script type="module">
+    import { inject } from '@vercel/analytics';
+    inject();
   </script>
 
   <style>
