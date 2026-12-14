@@ -16,6 +16,25 @@ function formatFetchError(step, err) {
   };
 }
 
+async function fetchTokenWithRetry(body, retries = 1) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetch(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      const isTimeout = err?.name === 'TimeoutError' || err?.code === 23;
+      if (!isTimeout || attempt === retries) {
+        err.step = 'token';
+        throw err;
+      }
+    }
+  }
+}
+
 async function getAccessToken() {
   const now = Date.now();
   if (cachedToken && now < tokenExpiresAt - 60_000) {
@@ -37,18 +56,7 @@ async function getAccessToken() {
     client_secret: clientSecret,
   });
 
-  let res;
-  try {
-    res = await fetch(TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch (err) {
-    err.step = 'token';
-    throw err;
-  }
+  const res = await fetchTokenWithRetry(body, 1);
 
   if (!res.ok) {
     const text = await res.text();
@@ -108,7 +116,7 @@ export default async function handler(req, res) {
         headers: {
           Authorization: `Bearer ${token}`,
         },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
       err.step = 'states';
