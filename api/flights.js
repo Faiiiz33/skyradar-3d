@@ -1,9 +1,9 @@
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cache-Control', 's-maxage=10, stale-while-revalidate=20');
+  res.setHeader('Cache-Control', 'no-store');
 
   const headers = {
-    'User-Agent': 'SkyRadar3D/1.0 (live-flight-portfolio)'
+    'User-Agent': 'SkyRadar3D/1.0 (contact@skyradar.local)'
   };
 
   const hubs = [
@@ -33,12 +33,12 @@ export default async function handler(req, res) {
 
         return data.ac
           .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
-          .slice(0, 20)
+          .slice(0, 16)
           .map((item) => ({
             hex: item.hex,
             flight: item.flight,
             r: item.r,
-            t: item.t || 'A320',
+            t: 'A320',
             lat: item.lat,
             lon: item.lon,
             alt_baro: item.alt_baro,
@@ -49,7 +49,7 @@ export default async function handler(req, res) {
             squawk: item.squawk
           }));
       } catch {
-        // Try fallback feed for this hub
+        // Try backup source for this hub
       }
     }
     return [];
@@ -57,13 +57,12 @@ export default async function handler(req, res) {
 
   const hubLists = await Promise.all(hubs.map(fetchHub));
 
-  // Round-robin across hubs so every region gets represented instead of one hub taking all slots
   const seenHex = new Set();
   const balanced = [];
   const maxPerHub = Math.max(...hubLists.map((list) => list.length), 0);
 
-  for (let i = 0; i < maxPerHub && balanced.length < 80; i++) {
-    for (let h = 0; h < hubLists.length && balanced.length < 80; h++) {
+  for (let i = 0; i < maxPerHub && balanced.length < 60; i++) {
+    for (let h = 0; h < hubLists.length && balanced.length < 60; h++) {
       const item = hubLists[h][i];
       if (!item) continue;
       const key = String(item.hex || `${item.lat}_${item.lon}_${item.flight || ''}`).trim();
@@ -74,7 +73,7 @@ export default async function handler(req, res) {
   }
 
   if (balanced.length === 0) {
-    return res.status(502).json({ error: 'All live ADS-B upstream feeds timed out or failed' });
+    return res.status(502).json({ error: 'All live ADS-B upstream feeds unavailable' });
   }
 
   return res.status(200).json({ ac: balanced, fetchedAt: Date.now() });
