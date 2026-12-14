@@ -14,9 +14,10 @@ if (!mapboxgl.accessToken) {
 // Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
-// A350-style tail camera chase offsets
-const TAIL_CAM_DISTANCE_M = 650;
-const TAIL_CAM_ALT_OFFSET_M = 125;
+// A350 tail-cam chase offsets (positioned behind & above so full plane + surroundings show)
+const TAIL_CAM_DISTANCE_M = 1100;
+const TAIL_CAM_ALT_OFFSET_M = 195;
+const TAIL_CAM_PITCH_DEG = 72;
 
 // Live polling & performance settings
 const LIVE_POLL_INTERVAL_MS = 12000;
@@ -685,17 +686,45 @@ const map = new mapboxgl.Map({
   antialias: true
 });
 
-// Compass control to reset weird map rotation/pitch back to North & standard view
-map.addControl(
-  new mapboxgl.NavigationControl({
-    showCompass: true,
-    showZoom: false,
-    visualizePitch: true
-  }),
-  'top-right'
-);
+// Compass control placed next to the bottom-left info box
+const compassControl = new mapboxgl.NavigationControl({
+  showCompass: true,
+  showZoom: false,
+  visualizePitch: true
+});
+map.addControl(compassControl, 'bottom-left');
 
-// Release tail-cam lock when user manually drags/zooms so camera doesn't fight user input
+function dockCompassNextToInfoBox() {
+  const ctrl = compassControl?._container;
+  if (!ctrl) return;
+  ctrl.style.position = 'fixed';
+  ctrl.style.bottom = '14px';
+  ctrl.style.left = '318px';
+  ctrl.style.margin = '0';
+  ctrl.style.zIndex = '32';
+}
+
+function dockInfoBoxBottomLeft() {
+  const hud =
+    document.getElementById('flight-hud') ||
+    document.getElementById('flight-info') ||
+    document.getElementById('flight-card') ||
+    document.getElementById('flight-callsign')?.closest('div[id]') ||
+    null;
+
+  if (hud) {
+    hud.style.position = 'fixed';
+    hud.style.bottom = '14px';
+    hud.style.left = '14px';
+    hud.style.top = 'auto';
+    hud.style.right = 'auto';
+    hud.style.width = '296px';
+    hud.style.maxWidth = 'calc(100vw - 85px)';
+    hud.style.zIndex = '31';
+  }
+}
+
+// Release tail-cam lock when user manually drags so camera doesn't fight user input
 map.on('dragstart', () => {
   if (selectedFlight && tailCamFollow) {
     tailCamFollow = false;
@@ -840,8 +869,8 @@ const plane3DLayer = {
   }
 };
 
-function updateTopLeftStatus(msg = '') {
-  const statusEl = document.getElementById('tl-region-status');
+function updateTopRightStatus(msg = '') {
+  const statusEl = document.getElementById('tr-region-status');
   if (!statusEl) return;
   if (msg) {
     statusEl.textContent = msg;
@@ -852,111 +881,89 @@ function updateTopLeftStatus(msg = '') {
   if (activeNames.length > 0) parts.push(activeNames.join(', '));
   if (customPoints.length > 0) parts.push(`${customPoints.length} spot(s)`);
   if (parts.length === 0) {
-    statusEl.textContent = 'Toggle a sub-region or click the map to load flights';
+    statusEl.textContent = 'Select a region or click the map';
   } else {
     statusEl.textContent = `${flights.length} flights • ${parts.join(' + ')}`;
   }
 }
 
-function syncRegionButtonStyles() {
-  REGIONS.forEach((region) => {
-    const btn = document.getElementById(`tl-region-${region.id}`);
-    if (!btn) return;
-    const isOn = activeRegionIds.has(region.id);
-    btn.style.background = isOn ? '#0284c7' : 'rgba(30, 41, 59, 0.85)';
-    btn.style.borderColor = isOn ? '#38bdf8' : 'rgba(148, 163, 184, 0.3)';
-    btn.style.color = isOn ? '#ffffff' : '#e2e8f0';
-  });
-}
-
-function ensureTopLeftRegionUi() {
-  if (document.getElementById('tl-region-panel')) return;
+function ensureTopRightRegionDropdown() {
+  // Remove older top-left panel if present
+  document.getElementById('tl-region-panel')?.remove();
+  if (document.getElementById('tr-region-panel')) return;
 
   const panel = document.createElement('div');
-  panel.id = 'tl-region-panel';
+  panel.id = 'tr-region-panel';
   panel.style.position = 'fixed';
   panel.style.top = '14px';
-  panel.style.left = '14px';
+  panel.style.right = '14px';
   panel.style.zIndex = '30';
-  panel.style.maxWidth = '320px';
-  panel.style.padding = '9px 10px';
+  panel.style.width = '240px';
+  panel.style.padding = '8px 10px';
   panel.style.borderRadius = '10px';
-  panel.style.background = 'rgba(15, 23, 42, 0.86)';
+  panel.style.background = 'rgba(15, 23, 42, 0.88)';
   panel.style.backdropFilter = 'blur(8px)';
   panel.style.border = '1px solid rgba(148, 163, 184, 0.25)';
   panel.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
   panel.style.color = '#f8fafc';
   panel.style.fontFamily = 'system-ui, -apple-system, sans-serif';
 
-  const buttonsHtml = REGIONS.map(
-    (r) => `
-      <button
-        id="tl-region-${escapeHtml(r.id)}"
-        type="button"
-        data-region-id="${escapeHtml(r.id)}"
-        style="padding:4px 7px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.85);color:#e2e8f0;font-size:11px;font-weight:600;cursor:pointer;transition:all 0.15s ease;"
-      >${escapeHtml(r.label)}</button>
-    `
+  const optionsHtml = REGIONS.map(
+    (r) => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.label)}</option>`
   ).join('');
 
   panel.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Sub-Regions &amp; Patches</span>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
+      <label for="tr-region-select" style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Region / Patch</label>
       <button
-        id="tl-region-clear"
+        id="tr-region-clear"
         type="button"
         style="padding:2px 6px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:10px;cursor:pointer;"
       >Clear All</button>
     </div>
-    <div style="display:flex;flex-wrap:wrap;gap:5px;">
-      ${buttonsHtml}
-    </div>
-    <div id="tl-region-status" style="margin-top:6px;font-size:11px;color:#94a3b8;line-height:1.35;"></div>
+    <select
+      id="tr-region-select"
+      style="width:100%;padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;outline:none;"
+    >
+      <option value="">-- Choose a region or patch --</option>
+      ${optionsHtml}
+    </select>
+    <div id="tr-region-status" style="margin-top:5px;font-size:11px;color:#94a3b8;line-height:1.3;"></div>
   `;
 
   document.body.appendChild(panel);
 
-  panel.querySelectorAll('[data-region-id]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const regionId = btn.getAttribute('data-region-id');
-      const region = REGIONS.find((r) => r.id === regionId);
-      if (!region) return;
+  const selectEl = document.getElementById('tr-region-select');
+  selectEl?.addEventListener('change', (e) => {
+    const regionId = e.target.value;
+    if (!regionId) return;
+    const region = REGIONS.find((r) => r.id === regionId);
+    if (!region) return;
 
-      if (activeRegionIds.has(region.id)) {
-        activeRegionIds.delete(region.id);
-        flights = flights.filter((f) => f.regionId !== region.id);
-        if (selectedFlight && selectedFlight.regionId === region.id) {
-          clearSelectedFlight();
-        }
-        syncPlaneSymbolLayer();
-        syncRegionButtonStyles();
-        updateTopLeftStatus();
-      } else {
-        activeRegionIds.add(region.id);
-        syncRegionButtonStyles();
-        map.flyTo({ center: region.center, zoom: region.zoom, duration: 850 });
-        fetchPointsForSource(region.hubs, region.id, region.label);
-      }
-    });
+    activeRegionIds.add(region.id);
+    map.flyTo({ center: region.center, zoom: region.zoom, duration: 850 });
+    fetchPointsForSource(region.hubs, region.id, region.label);
+    updateTopRightStatus();
   });
 
-  document.getElementById('tl-region-clear')?.addEventListener('click', (e) => {
+  document.getElementById('tr-region-clear')?.addEventListener('click', (e) => {
     e.stopPropagation();
     activeRegionIds.clear();
     customPoints = [];
     flights = [];
+    if (selectEl) selectEl.value = '';
     clearSelectedFlight();
     syncPlaneSymbolLayer();
-    syncRegionButtonStyles();
-    updateTopLeftStatus();
+    updateTopRightStatus();
   });
 
-  syncRegionButtonStyles();
-  updateTopLeftStatus();
+  updateTopRightStatus();
 }
 
 function updateFlightHud(flight, currentPos) {
+  dockInfoBoxBottomLeft();
+  dockCompassNextToInfoBox();
+
   const scaledAlt = getScaledModelAltitudeMeters(flight);
   const realAltFt = Math.round(flight.alt / FEET_TO_METERS);
   const routeInfo = getFlightProgressAndRoute(flight, currentPos);
@@ -980,7 +987,7 @@ function updateFlightHud(flight, currentPos) {
               id="toggle-tailcam-btn"
               type="button"
               style="padding:2px 7px;border-radius:5px;border:1px solid ${tailCamFollow ? '#38bdf8' : 'rgba(148,163,184,0.35)'};background:${tailCamFollow ? '#0284c7' : 'rgba(30,41,59,0.9)'};color:#f8fafc;font-size:10px;font-weight:700;cursor:pointer;"
-            >A350 Tail Cam: ${tailCamFollow ? 'ON' : 'OFF'}</button>
+            >Tail Cam: ${tailCamFollow ? 'ON' : 'OFF'}</button>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
             <div>
@@ -1015,7 +1022,7 @@ function updateFlightHud(flight, currentPos) {
       e.stopPropagation();
       tailCamFollow = !tailCamFollow;
       if (tailCamFollow && selectedFlight) {
-        updateTailCamChase(selectedFlight, true);
+        updateTailCamChase(selectedFlight, false);
       }
       updateFlightHud(selectedFlight, currentPos);
     });
@@ -1061,7 +1068,7 @@ function updateTailCamChase(flight, smoothLerp = true) {
     const livePos = computeFlightPosition(flight);
     const scaledAlt = getScaledModelAltitudeMeters(flight);
 
-    // A350 tail cam sits behind the tail looking forward along flight.heading
+    // Position camera behind & above aircraft so the full plane + surroundings stay in frame
     const backBearingDeg = (flight.heading + 180) % 360;
     const tailPt = destinationPoint(livePos.lat, livePos.lng, backBearingDeg, TAIL_CAM_DISTANCE_M);
     const targetCamPos = mapboxgl.MercatorCoordinate.fromLngLat(
@@ -1071,7 +1078,7 @@ function updateTailCamChase(flight, smoothLerp = true) {
 
     const cam = map.getFreeCameraOptions();
     if (smoothLerp && cam.position) {
-      const alpha = 0.14;
+      const alpha = 0.16;
       cam.position = new mapboxgl.MercatorCoordinate(
         cam.position.x + (targetCamPos.x - cam.position.x) * alpha,
         cam.position.y + (targetCamPos.y - cam.position.y) * alpha,
@@ -1081,14 +1088,14 @@ function updateTailCamChase(flight, smoothLerp = true) {
       cam.position = targetCamPos;
     }
 
-    cam.lookAtPoint([livePos.lng, livePos.lat, scaledAlt]);
+    cam.setPitchBearing(TAIL_CAM_PITCH_DEG, flight.heading);
     map.setFreeCameraOptions(cam);
   } catch {
     const livePos = computeFlightPosition(flight);
     map.easeTo({
       center: [livePos.lng, livePos.lat],
-      zoom: 13.5,
-      pitch: 65,
+      zoom: 12.2,
+      pitch: TAIL_CAM_PITCH_DEG,
       bearing: flight.heading,
       duration: 250
     });
@@ -1130,6 +1137,8 @@ function clearSelectedFlight() {
   if (detailsEl) detailsEl.textContent = 'Click any plane icon on the map to spawn its 3D model.';
   if (atcBtn) atcBtn.classList.add('hidden');
   if (clearBtn) clearBtn.classList.add('hidden');
+  dockInfoBoxBottomLeft();
+  dockCompassNextToInfoBox();
   map.triggerRepaint();
 }
 
@@ -1216,7 +1225,7 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
 
   flights = merged;
   syncPlaneSymbolLayer();
-  updateTopLeftStatus();
+  updateTopRightStatus();
 
   if (selectedFlight) {
     const updatedSelected = flights.find((f) => f.id === selectedFlight.id);
@@ -1252,7 +1261,7 @@ async function fetchSinglePoint(pt) {
 async function fetchPointsForSource(points, regionId, labelText) {
   if (!styleReady || isFetching || !Array.isArray(points) || points.length === 0) return;
   isFetching = true;
-  updateTopLeftStatus(`Loading ${labelText}...`);
+  updateTopRightStatus(`Loading ${labelText}...`);
 
   try {
     const results = await Promise.all(
@@ -1263,11 +1272,11 @@ async function fetchPointsForSource(points, regionId, labelText) {
     if (collected.length > 0) {
       mergeFlightsData(collected, Date.now(), regionId);
     } else {
-      updateTopLeftStatus(`No flights found for ${labelText}`);
+      updateTopRightStatus(`No flights found for ${labelText}`);
     }
   } catch (err) {
     console.warn('Region/point fetch failed:', err.message);
-    updateTopLeftStatus(`Error loading ${labelText}`);
+    updateTopRightStatus(`Error loading ${labelText}`);
   } finally {
     isFetching = false;
   }
@@ -1328,7 +1337,9 @@ map.on('click', (e) => {
 
 map.on('style.load', () => {
   styleReady = true;
-  ensureTopLeftRegionUi();
+  ensureTopRightRegionDropdown();
+  dockInfoBoxBottomLeft();
+  dockCompassNextToInfoBox();
 
   const planeImg = createPlaneSilhouetteImageData(64);
   if (!map.hasImage('fr24-plane-icon')) {
