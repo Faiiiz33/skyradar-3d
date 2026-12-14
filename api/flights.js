@@ -1,4 +1,24 @@
 // api/flights.js
+import fs from 'node:fs';
+import path from 'node:path';
+
+// Load .env.local if present (useful for local Node runs; Vercel injects env vars automatically)
+const envLocalPath = path.resolve(process.cwd(), '.env.local');
+if (fs.existsSync(envLocalPath)) {
+  const lines = fs.readFileSync(envLocalPath, 'utf8').split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIndex = trimmed.indexOf('=');
+    if (eqIndex === -1) continue;
+    const key = trimmed.slice(0, eqIndex).trim();
+    const value = trimmed.slice(eqIndex + 1).trim().replace(/^["']|["']$/g, '');
+    if (!(key in process.env)) {
+      process.env[key] = value;
+    }
+  }
+}
+
 const TOKEN_URL =
   'https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token';
 const STATES_URL = 'https://opensky-network.org/api/states/all';
@@ -43,14 +63,9 @@ async function tryGetAccessToken() {
       signal: AbortSignal.timeout(6_000),
     });
 
-    if (!res.ok) {
-      return null;
-    }
-
+    if (!res.ok) return null;
     const data = await res.json();
-    if (!data?.access_token) {
-      return null;
-    }
+    if (!data?.access_token) return null;
 
     cachedToken = data.access_token;
     tokenExpiresAt = now + (data.expires_in || 1800) * 1000;
