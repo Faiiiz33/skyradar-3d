@@ -483,18 +483,18 @@ function updateFlightHud(flight, currentPos) {
   if (detailsEl) {
     detailsEl.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;font-size:12px;line-height:1.45;">
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.2);">
+        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Aircraft &amp; Identity</div>
           <div><b>Callsign:</b> ${escapeHtml(flight.callsign)} &nbsp;|&nbsp; <b>ICAO Hex:</b> ${escapeHtml(flight.hex)} &nbsp;|&nbsp; <b>Type:</b> ${escapeHtml(flight.aircraftType)}</div>
         </div>
 
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.2);">
+        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:3px;">Altitude &amp; Telemetry</div>
           <div><b>Real Alt:</b> ${flight.alt}m (${realAltFt} ft) &nbsp;|&nbsp; <b>3D Render Alt:</b> ${scaledAlt}m</div>
           <div><b>Ground Speed:</b> ${flight.speedKnots} kt &nbsp;|&nbsp; <b>Heading:</b> ${flight.heading}° &nbsp;|&nbsp; <b>Squawk:</b> ${escapeHtml(flight.squawk)}</div>
         </div>
 
-        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.2);">
+        <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Departure, ETA &amp; Progress</div>
           <div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:5px;">
             <span><b>Dep:</b> ${escapeHtml(routeInfo.departureLabel)}</span>
@@ -634,17 +634,24 @@ function syncFlightMarkers(flightList) {
 
     if (!wrapper || !marker) {
       wrapper = document.createElement('div');
-      wrapper.style.width = '36px';
-      wrapper.style.height = '36px';
+      wrapper.style.width = '28px';
+      wrapper.style.height = '28px';
       wrapper.style.display = 'flex';
       wrapper.style.alignItems = 'center';
       wrapper.style.justifyContent = 'center';
       wrapper.style.cursor = 'pointer';
       wrapper.style.userSelect = 'none';
+      wrapper.style.background = '#0284c7';
+      wrapper.style.border = '2px solid #f8fafc';
+      wrapper.style.borderRadius = '999px';
+      wrapper.style.boxShadow = '0 2px 8px rgba(0,0,0,0.45)';
 
       const icon = document.createElement('span');
       icon.className = 'plane-marker';
-      icon.textContent = '✈️';
+      icon.textContent = '✈';
+      icon.style.color = '#ffffff';
+      icon.style.fontSize = '14px';
+      icon.style.lineHeight = '1';
       icon.style.display = 'inline-block';
       icon.style.transition = 'none';
 
