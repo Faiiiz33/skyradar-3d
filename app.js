@@ -653,7 +653,7 @@ function setGlobalFlightsData(incomingFlights, fetchedAtMs = Date.now()) {
   if (normalized.length === 0) return;
 
   flights = normalized;
-  console.log(`SkyRadar 3D: ${flights.length} global live aircraft loaded`);
+  console.log(`SkyRadar 3D: ${flights.length} balanced live aircraft loaded`);
   syncFlightMarkers(flights);
 
   if (selectedFlight) {

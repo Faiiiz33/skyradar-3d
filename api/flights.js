@@ -1,22 +1,18 @@
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Cache-Control', 's-maxage=12, stale-while-revalidate=24');
+  res.setHeader('Cache-Control', 's-maxage=10, stale-while-revalidate=20');
 
   const headers = {
     'User-Agent': 'SkyRadar3D/1.0 (live-flight-portfolio)'
   };
 
-  // Query multiple busy global airspace hubs so traffic appears across regions, not just one spot
   const hubs = [
-    { lat: 9.007, lon: 7.263, dist: 250 },   // West Africa (Abuja / Lagos)
-    { lat: 50.5, lon: 8.5, dist: 250 },      // Europe
-    { lat: 25.2, lon: 55.3, dist: 250 },     // Middle East (Dubai / Gulf)
-    { lat: 40.6, lon: -73.8, dist: 250 },    // US East Coast (NYC)
-    { lat: 35.6, lon: 139.7, dist: 250 }     // East Asia (Tokyo)
+    { name: 'west-africa', lat: 9.007, lon: 7.263, dist: 250 },
+    { name: 'europe', lat: 50.5, lon: 8.5, dist: 250 },
+    { name: 'middle-east', lat: 25.2, lon: 55.3, dist: 250 },
+    { name: 'us-east', lat: 40.6, lon: -73.8, dist: 250 },
+    { name: 'east-asia', lat: 35.6, lon: 139.7, dist: 250 }
   ];
-
-  const seenHex = new Set();
-  const combined = [];
 
   async function fetchHub(hub) {
     const urls = [
@@ -33,9 +29,25 @@ export default async function handler(req, res) {
         if (!response.ok) continue;
 
         const data = await response.json();
-        if (Array.isArray(data?.ac)) {
-          return data.ac;
-        }
+        if (!Array.isArray(data?.ac)) continue;
+
+        return data.ac
+          .filter((item) => item && item.lat != null && item.lon != null && item.alt_baro !== 'ground')
+          .slice(0, 20)
+          .map((item) => ({
+            hex: item.hex,
+            flight: item.flight,
+            r: item.r,
+            t: item.t || 'A320',
+            lat: item.lat,
+            lon: item.lon,
+            alt_baro: item.alt_baro,
+            gs: item.gs,
+            track: item.track,
+            nav_heading: item.nav_heading,
+            baro_rate: item.baro_rate,
+            squawk: item.squawk
+          }));
       } catch {
         // Try fallback feed for this hub
       }
@@ -43,38 +55,27 @@ export default async function handler(req, res) {
     return [];
   }
 
-  const results = await Promise.all(hubs.map(fetchHub));
+  const hubLists = await Promise.all(hubs.map(fetchHub));
 
-  for (const list of results) {
-    for (const item of list) {
-      if (!item || item.lat == null || item.lon == null || item.alt_baro === 'ground') continue;
+  // Round-robin across hubs so every region gets represented instead of one hub taking all slots
+  const seenHex = new Set();
+  const balanced = [];
+  const maxPerHub = Math.max(...hubLists.map((list) => list.length), 0);
+
+  for (let i = 0; i < maxPerHub && balanced.length < 80; i++) {
+    for (let h = 0; h < hubLists.length && balanced.length < 80; h++) {
+      const item = hubLists[h][i];
+      if (!item) continue;
       const key = String(item.hex || `${item.lat}_${item.lon}_${item.flight || ''}`).trim();
       if (seenHex.has(key)) continue;
       seenHex.add(key);
-
-      combined.push({
-        hex: item.hex,
-        flight: item.flight,
-        r: item.r,
-        t: item.t || 'A320',
-        lat: item.lat,
-        lon: item.lon,
-        alt_baro: item.alt_baro,
-        gs: item.gs,
-        track: item.track,
-        nav_heading: item.nav_heading,
-        baro_rate: item.baro_rate,
-        squawk: item.squawk
-      });
-
-      if (combined.length >= 120) break;
+      balanced.push(item);
     }
-    if (combined.length >= 120) break;
   }
 
-  if (combined.length === 0) {
+  if (balanced.length === 0) {
     return res.status(502).json({ error: 'All live ADS-B upstream feeds timed out or failed' });
   }
 
-  return res.status(200).json({ ac: combined, fetchedAt: Date.now() });
+  return res.status(200).json({ ac: balanced, fetchedAt: Date.now() });
 }
