@@ -1,0 +1,17 @@
+{
+  "name": "skyradar-3d",
+  "version": "1.0.0",
+  "description": "3D airplane tracking visualization with Mapbox and Three.js",
+  "type": "module",
+  "scripts": {
+    "dev": "echo 'Development server not configured'",
+    "build": "echo 'No build step required for vanilla JS'",
+    "lint": "echo 'No linter configured'"
+  },
+  "keywords": ["aviation", "3d", "mapbox", "threejs"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@vercel/analytics": "^1.1.1"
+  }
+}
