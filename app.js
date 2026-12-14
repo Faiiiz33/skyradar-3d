@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinnedScene } from 'three/addons/utils/SkeletonUtils.js';
 
 const mapboxgl = window.mapboxgl;
 if (!mapboxgl) {
@@ -11,7 +12,7 @@ if (!mapboxgl.accessToken) {
   console.error('window.MAPBOX_TOKEN is empty. Check config.js.');
 }
 
-// Adjust by 0, 90, -90, or 180 if your a320.glb nose points along a different local axis
+// Adjust by 0, 90, -90, or 180 if your .glb nose points along a different local axis
 const MODEL_NOSE_OFFSET_DEG = -90;
 
 // Camera presets
@@ -35,6 +36,76 @@ const REFERENCE_MAX_REAL_ALT_M = 12500;
 const GROUND_THRESHOLD_M = 25;
 
 const routeLookupCache = new Map();
+const modelTemplateCache = new Map();
+
+const MODEL_FILES = {
+  a320: './models/a320.glb',
+  a340: './models/a340.glb',
+  a350: './models/a350.glb',
+  a380: './models/a380.glb',
+  b737: './models/b737.glb',
+  b787: './models/b787.glb',
+  b777: './models/b777.glb',
+  b747: './models/b747.glb',
+  regional: './models/regional.glb',
+  cessna: './models/cessna.glb'
+};
+
+const TYPE_TO_MODEL_KEY = {
+  A342: 'a340', A343: 'a340', A345: 'a340', A346: 'a340',
+  A359: 'a350', A35K: 'a350',
+  A388: 'a380',
+  B736: 'b737', B737: 'b737', B738: 'b737', B739: 'b737',
+  B37M: 'b737', B38M: 'b737', B39M: 'b737', B3XM: 'b737',
+  B788: 'b787', B789: 'b787', B78X: 'b787',
+  B772: 'b777', B773: 'b777', B77L: 'b777', B77W: 'b777',
+  B741: 'b747', B742: 'b747', B743: 'b747', B744: 'b747', B748: 'b747',
+  E170: 'regional', E75L: 'regional', E190: 'regional', E195: 'regional',
+  E290: 'regional', E295: 'regional', CRJ2: 'regional', CRJ7: 'regional',
+  CRJ9: 'regional', CRJX: 'regional', E135: 'regional', E145: 'regional',
+  ARJ2: 'regional', C909: 'regional',
+  C150: 'cessna', C152: 'cessna', C172: 'cessna', C182: 'cessna',
+  C206: 'cessna', C208: 'cessna', C210: 'cessna', C25A: 'cessna',
+  C25B: 'cessna', C25C: 'cessna', C510: 'cessna', C525: 'cessna',
+  C560: 'cessna', C56X: 'cessna', C650: 'cessna', C680: 'cessna',
+  PA28: 'cessna', PA32: 'cessna', PA46: 'cessna', SR20: 'cessna',
+  SR22: 'cessna', BE36: 'cessna', BE58: 'cessna', DA40: 'cessna',
+  DA42: 'cessna', DA62: 'cessna', GLF4: 'cessna', GLF5: 'cessna',
+  GLF6: 'cessna', GLEX: 'cessna', CL35: 'cessna', CL60: 'cessna'
+};
+
+function resolveModelKey(typeCode) {
+  const code = String(typeCode || '').trim().toUpperCase();
+  if (TYPE_TO_MODEL_KEY[code]) return TYPE_TO_MODEL_KEY[code];
+  if (code.startsWith('A34')) return 'a340';
+  if (code.startsWith('A35')) return 'a350';
+  if (code.startsWith('A38')) return 'a380';
+  if (code.startsWith('B73') || code.startsWith('B3')) return 'b737';
+  if (code.startsWith('B78')) return 'b787';
+  if (code.startsWith('B77')) return 'b777';
+  if (code.startsWith('B74')) return 'b747';
+  if (
+    code.startsWith('E17') ||
+    code.startsWith('E19') ||
+    code.startsWith('E29') ||
+    code.startsWith('CRJ')
+  ) {
+    return 'regional';
+  }
+  if (
+    (code.startsWith('C1') ||
+      code.startsWith('C2') ||
+      code.startsWith('C5') ||
+      code.startsWith('C6') ||
+      code.startsWith('PA') ||
+      code.startsWith('SR') ||
+      code.startsWith('DA')) &&
+    code.length === 4
+  ) {
+    return 'cessna';
+  }
+  return 'a320';
+}
 
 const AIRCRAFT_TYPE_LOOKUP = {
   A19N: { maker: 'Airbus', model: 'A319neo' },
@@ -48,7 +119,9 @@ const AIRCRAFT_TYPE_LOOKUP = {
   A333: { maker: 'Airbus', model: 'A330-300' },
   A338: { maker: 'Airbus', model: 'A330-800neo' },
   A339: { maker: 'Airbus', model: 'A330-900neo' },
+  A342: { maker: 'Airbus', model: 'A340-200' },
   A343: { maker: 'Airbus', model: 'A340-300' },
+  A345: { maker: 'Airbus', model: 'A340-500' },
   A346: { maker: 'Airbus', model: 'A340-600' },
   A359: { maker: 'Airbus', model: 'A350-900' },
   A35K: { maker: 'Airbus', model: 'A350-1000' },
@@ -80,6 +153,8 @@ const AIRCRAFT_TYPE_LOOKUP = {
   E290: { maker: 'Embraer', model: 'E190-E2' },
   E295: { maker: 'Embraer', model: 'E195-E2' },
   CRJ9: { maker: 'Bombardier', model: 'CRJ-900' },
+  C172: { maker: 'Cessna', model: '172 Skyhawk' },
+  C208: { maker: 'Cessna', model: '208 Caravan' },
   AT76: { maker: 'ATR', model: 'ATR 72-600' }
 };
 
@@ -87,16 +162,13 @@ function resolveAircraftDetails(typeCode, rawDesc = '') {
   const code = String(typeCode || 'N/A').trim().toUpperCase();
   const known = AIRCRAFT_TYPE_LOOKUP[code];
   if (known) {
-    return {
-      code,
-      maker: known.maker,
-      model: known.model
-    };
+    return { code, maker: known.maker, model: known.model };
   }
 
   let maker = 'Unknown Maker';
   if (code.startsWith('A') || code.startsWith('BCS')) maker = 'Airbus';
   else if (code.startsWith('B')) maker = 'Boeing';
+  else if (code.startsWith('C')) maker = 'Cessna / GA';
   else if (code.startsWith('E')) maker = 'Embraer';
   else if (code.startsWith('AT')) maker = 'ATR';
   else if (code.startsWith('CRJ')) maker = 'Bombardier';
@@ -106,298 +178,68 @@ function resolveAircraftDetails(typeCode, rawDesc = '') {
 }
 
 const KNOWN_AIRPORTS = [
-  { code: 'DNAA', name: 'Abuja Nnamdi Azikiwe', lat: 9.007, lon: 7.263 },
-  { code: 'DNMM', name: 'Lagos Murtala Muhammed', lat: 6.577, lon: 3.321 },
-  { code: 'DGAA', name: 'Accra Kotoka', lat: 5.605, lon: -0.167 },
-  { code: 'FAOR', name: 'Johannesburg O.R. Tambo', lat: -26.139, lon: 28.246 },
-  { code: 'HKJK', name: 'Nairobi Jomo Kenyatta', lat: -1.319, lon: 36.927 },
-  { code: 'HECA', name: 'Cairo Intl', lat: 30.121, lon: 31.405 },
-  { code: 'EGLL', name: 'London Heathrow', lat: 51.47, lon: -0.454 },
-  { code: 'EGKK', name: 'London Gatwick', lat: 51.153, lon: -0.182 },
-  { code: 'EGBB', name: 'Birmingham', lat: 52.454, lon: -1.748 },
-  { code: 'LFPG', name: 'Paris Charles de Gaulle', lat: 49.009, lon: 2.548 },
-  { code: 'LFPO', name: 'Paris Orly', lat: 48.726, lon: 2.365 },
-  { code: 'EBBR', name: 'Brussels', lat: 50.901, lon: 4.484 },
-  { code: 'EDDF', name: 'Frankfurt', lat: 50.033, lon: 8.57 },
-  { code: 'EDDM', name: 'Munich', lat: 48.354, lon: 11.786 },
-  { code: 'EHAM', name: 'Amsterdam Schiphol', lat: 52.308, lon: 4.764 },
-  { code: 'LSZH', name: 'Zurich', lat: 47.458, lon: 8.548 },
-  { code: 'LIMC', name: 'Milan Malpensa', lat: 45.63, lon: 8.723 },
-  { code: 'LEMD', name: 'Madrid Barajas', lat: 40.493, lon: -3.566 },
-  { code: 'LEBL', name: 'Barcelona El Prat', lat: 41.297, lon: 2.078 },
-  { code: 'LIRF', name: 'Rome Fiumicino', lat: 41.8, lon: 12.238 },
-  { code: 'OMDB', name: 'Dubai Intl', lat: 25.253, lon: 55.365 },
-  { code: 'OTHH', name: 'Doha Hamad', lat: 25.273, lon: 51.608 },
-  { code: 'VIDP', name: 'Delhi Indira Gandhi', lat: 28.556, lon: 77.1 },
-  { code: 'VABB', name: 'Mumbai Chhatrapati Shivaji', lat: 19.089, lon: 72.865 },
-  { code: 'WSSS', name: 'Singapore Changi', lat: 1.359, lon: 103.989 },
-  { code: 'VTBS', name: 'Bangkok Suvarnabhumi', lat: 13.69, lon: 100.75 },
-  { code: 'RJTT', name: 'Tokyo Haneda', lat: 35.549, lon: 139.78 },
-  { code: 'RKSI', name: 'Seoul Incheon', lat: 37.46, lon: 126.441 },
-  { code: 'VHHH', name: 'Hong Kong Intl', lat: 22.308, lon: 113.918 },
-  { code: 'KJFK', name: 'New York JFK', lat: 40.641, lon: -73.778 },
-  { code: 'KEWR', name: 'Newark Liberty', lat: 40.689, lon: -74.174 },
-  { code: 'KATL', name: 'Atlanta Hartsfield-Jackson', lat: 33.64, lon: -84.427 },
-  { code: 'KORD', name: 'Chicago OHare', lat: 41.978, lon: -87.904 },
-  { code: 'KDFW', name: 'Dallas/Fort Worth', lat: 32.897, lon: -97.038 },
-  { code: 'KLAX', name: 'Los Angeles Intl', lat: 33.942, lon: -118.408 },
-  { code: 'KSFO', name: 'San Francisco Intl', lat: 37.619, lon: -122.375 },
-  { code: 'CYYZ', name: 'Toronto Pearson', lat: 43.677, lon: -79.631 },
-  { code: 'MMMX', name: 'Mexico City Benito Juarez', lat: 19.436, lon: -99.072 },
-  { code: 'SBGR', name: 'Sao Paulo Guarulhos', lat: -23.435, lon: -46.473 }
+  { code: 'DNAA', iata: 'ABV', name: 'Abuja Nnamdi Azikiwe', city: 'Abuja', lat: 9.007, lon: 7.263 },
+  { code: 'DNMM', iata: 'LOS', name: 'Lagos Murtala Muhammed', city: 'Lagos', lat: 6.577, lon: 3.321 },
+  { code: 'DGAA', iata: 'ACC', name: 'Accra Kotoka', city: 'Accra', lat: 5.605, lon: -0.167 },
+  { code: 'FAOR', iata: 'JNB', name: 'Johannesburg O.R. Tambo', city: 'Johannesburg', lat: -26.139, lon: 28.246 },
+  { code: 'HKJK', iata: 'NBO', name: 'Nairobi Jomo Kenyatta', city: 'Nairobi', lat: -1.319, lon: 36.927 },
+  { code: 'HECA', iata: 'CAI', name: 'Cairo Intl', city: 'Cairo', lat: 30.121, lon: 31.405 },
+  { code: 'EGLL', iata: 'LHR', name: 'London Heathrow', city: 'London', lat: 51.47, lon: -0.454 },
+  { code: 'EGKK', iata: 'LGW', name: 'London Gatwick', city: 'London', lat: 51.153, lon: -0.182 },
+  { code: 'EGBB', iata: 'BHX', name: 'Birmingham', city: 'Birmingham', lat: 52.454, lon: -1.748 },
+  { code: 'LFPG', iata: 'CDG', name: 'Paris Charles de Gaulle', city: 'Paris', lat: 49.009, lon: 2.548 },
+  { code: 'LFPO', iata: 'ORY', name: 'Paris Orly', city: 'Paris', lat: 48.726, lon: 2.365 },
+  { code: 'EBBR', iata: 'BRU', name: 'Brussels', city: 'Brussels', lat: 50.901, lon: 4.484 },
+  { code: 'EDDF', iata: 'FRA', name: 'Frankfurt', city: 'Frankfurt', lat: 50.033, lon: 8.57 },
+  { code: 'EDDM', iata: 'MUC', name: 'Munich', city: 'Munich', lat: 48.354, lon: 11.786 },
+  { code: 'EHAM', iata: 'AMS', name: 'Amsterdam Schiphol', city: 'Amsterdam', lat: 52.308, lon: 4.764 },
+  { code: 'LSZH', iata: 'ZRH', name: 'Zurich', city: 'Zurich', lat: 47.458, lon: 8.548 },
+  { code: 'LIMC', iata: 'MXP', name: 'Milan Malpensa', city: 'Milan', lat: 45.63, lon: 8.723 },
+  { code: 'LEMD', iata: 'MAD', name: 'Madrid Barajas', city: 'Madrid', lat: 40.493, lon: -3.566 },
+  { code: 'LEBL', iata: 'BCN', name: 'Barcelona El Prat', city: 'Barcelona', lat: 41.297, lon: 2.078 },
+  { code: 'LIRF', iata: 'FCO', name: 'Rome Fiumicino', city: 'Rome', lat: 41.8, lon: 12.238 },
+  { code: 'OMDB', iata: 'DXB', name: 'Dubai Intl', city: 'Dubai', lat: 25.253, lon: 55.365 },
+  { code: 'OTHH', iata: 'DOH', name: 'Doha Hamad', city: 'Doha', lat: 25.273, lon: 51.608 },
+  { code: 'VIDP', iata: 'DEL', name: 'Delhi Indira Gandhi', city: 'Delhi', lat: 28.556, lon: 77.1 },
+  { code: 'VABB', iata: 'BOM', name: 'Mumbai Chhatrapati Shivaji', city: 'Mumbai', lat: 19.089, lon: 72.865 },
+  { code: 'WSSS', iata: 'SIN', name: 'Singapore Changi', city: 'Singapore', lat: 1.359, lon: 103.989 },
+  { code: 'VTBS', iata: 'BKK', name: 'Bangkok Suvarnabhumi', city: 'Bangkok', lat: 13.69, lon: 100.75 },
+  { code: 'RJTT', iata: 'HND', name: 'Tokyo Haneda', city: 'Tokyo', lat: 35.549, lon: 139.78 },
+  { code: 'RKSI', iata: 'ICN', name: 'Seoul Incheon', city: 'Seoul', lat: 37.46, lon: 126.441 },
+  { code: 'VHHH', iata: 'HKG', name: 'Hong Kong Intl', city: 'Hong Kong', lat: 22.308, lon: 113.918 },
+  { code: 'KJFK', iata: 'JFK', name: 'New York JFK', city: 'New York', lat: 40.641, lon: -73.778 },
+  { code: 'KEWR', iata: 'EWR', name: 'Newark Liberty', city: 'Newark', lat: 40.689, lon: -74.174 },
+  { code: 'KATL', iata: 'ATL', name: 'Atlanta Hartsfield-Jackson', city: 'Atlanta', lat: 33.64, lon: -84.427 },
+  { code: 'KORD', iata: 'ORD', name: 'Chicago OHare', city: 'Chicago', lat: 41.978, lon: -87.904 },
+  { code: 'KDFW', iata: 'DFW', name: 'Dallas/Fort Worth', city: 'Dallas', lat: 32.897, lon: -97.038 },
+  { code: 'KLAX', iata: 'LAX', name: 'Los Angeles Intl', city: 'Los Angeles', lat: 33.942, lon: -118.408 },
+  { code: 'KSFO', iata: 'SFO', name: 'San Francisco Intl', city: 'San Francisco', lat: 37.619, lon: -122.375 },
+  { code: 'CYYZ', iata: 'YYZ', name: 'Toronto Pearson', city: 'Toronto', lat: 43.677, lon: -79.631 },
+  { code: 'MMMX', iata: 'MEX', name: 'Mexico City Benito Juarez', city: 'Mexico City', lat: 19.436, lon: -99.072 },
+  { code: 'SBGR', iata: 'GRU', name: 'Sao Paulo Guarulhos', city: 'Sao Paulo', lat: -23.435, lon: -46.473 }
 ];
 
 const REGIONS = [
-  {
-    id: 'east-us',
-    label: 'East US',
-    center: [-77.0, 38.0],
-    zoom: 4.3,
-    hubs: [
-      { lat: 40.641, lon: -73.778, dist: 250 },
-      { lat: 38.944, lon: -77.456, dist: 250 },
-      { lat: 33.64, lon: -84.427, dist: 250 },
-      { lat: 25.795, lon: -80.29, dist: 250 }
-    ]
-  },
-  {
-    id: 'central-us',
-    label: 'Central US',
-    center: [-94.0, 38.5],
-    zoom: 4.2,
-    hubs: [
-      { lat: 41.978, lon: -87.904, dist: 250 },
-      { lat: 32.897, lon: -97.038, dist: 250 },
-      { lat: 29.984, lon: -95.341, dist: 250 },
-      { lat: 39.861, lon: -104.673, dist: 250 }
-    ]
-  },
-  {
-    id: 'west-us',
-    label: 'West US',
-    center: [-118.5, 39.5],
-    zoom: 4.2,
-    hubs: [
-      { lat: 33.942, lon: -118.408, dist: 250 },
-      { lat: 37.619, lon: -122.375, dist: 250 },
-      { lat: 33.434, lon: -112.012, dist: 250 },
-      { lat: 47.449, lon: -122.309, dist: 250 }
-    ]
-  },
-  {
-    id: 'canada',
-    label: 'Canada',
-    center: [-102.0, 52.0],
-    zoom: 3.4,
-    hubs: [
-      { lat: 43.677, lon: -79.631, dist: 250 },
-      { lat: 45.47, lon: -73.741, dist: 250 },
-      { lat: 51.114, lon: -114.02, dist: 250 },
-      { lat: 49.195, lon: -123.182, dist: 250 },
-      { lat: 53.31, lon: -113.58, dist: 250 }
-    ]
-  },
-  {
-    id: 'mexico',
-    label: 'Mexico',
-    center: [-101.5, 22.5],
-    zoom: 4.4,
-    hubs: [
-      { lat: 19.436, lon: -99.072, dist: 250 },
-      { lat: 20.522, lon: -103.311, dist: 250 },
-      { lat: 25.778, lon: -100.107, dist: 250 },
-      { lat: 21.037, lon: -86.877, dist: 250 },
-      { lat: 20.677, lon: -105.254, dist: 250 }
-    ]
-  },
-  {
-    id: 'sa',
-    label: 'SA',
-    center: [-58.0, -18.0],
-    zoom: 3.3,
-    hubs: [
-      { lat: -23.435, lon: -46.473, dist: 250 },
-      { lat: -22.81, lon: -43.25, dist: 250 },
-      { lat: -15.871, lon: -47.919, dist: 250 },
-      { lat: -3.776, lon: -38.532, dist: 250 },
-      { lat: -34.822, lon: -58.536, dist: 250 },
-      { lat: -33.393, lon: -70.786, dist: 250 },
-      { lat: -12.022, lon: -77.114, dist: 250 },
-      { lat: 4.702, lon: -74.147, dist: 250 }
-    ]
-  },
-  {
-    id: 'west-europe',
-    label: 'W. Europe',
-    center: [-1.5, 49.5],
-    zoom: 4.6,
-    hubs: [
-      { lat: 51.5, lon: -0.12, dist: 250 },
-      { lat: 53.421, lon: -6.27, dist: 250 },
-      { lat: 48.856, lon: 2.352, dist: 250 },
-      { lat: 45.726, lon: 5.091, dist: 250 }
-    ]
-  },
-  {
-    id: 'central-europe',
-    label: 'Central Eur.',
-    center: [9.5, 49.0],
-    zoom: 4.7,
-    hubs: [
-      { lat: 50.11, lon: 8.68, dist: 250 },
-      { lat: 52.308, lon: 4.764, dist: 250 },
-      { lat: 48.11, lon: 16.57, dist: 250 },
-      { lat: 47.458, lon: 8.548, dist: 250 }
-    ]
-  },
-  {
-    id: 'east-europe',
-    label: 'E. Europe',
-    center: [23.0, 50.0],
-    zoom: 4.3,
-    hubs: [
-      { lat: 52.166, lon: 20.967, dist: 250 },
-      { lat: 50.088, lon: 14.421, dist: 250 },
-      { lat: 47.437, lon: 19.261, dist: 250 },
-      { lat: 44.571, lon: 26.085, dist: 250 }
-    ]
-  },
-  {
-    id: 'nordics',
-    label: 'Nordics',
-    center: [15.0, 60.5],
-    zoom: 4.1,
-    hubs: [
-      { lat: 59.651, lon: 17.918, dist: 250 },
-      { lat: 60.317, lon: 24.963, dist: 250 },
-      { lat: 60.194, lon: 11.1, dist: 250 },
-      { lat: 55.618, lon: 12.656, dist: 250 }
-    ]
-  },
-  {
-    id: 'iberia-med',
-    label: 'Iberia & Med',
-    center: [6.0, 40.5],
-    zoom: 4.4,
-    hubs: [
-      { lat: 40.493, lon: -3.566, dist: 250 },
-      { lat: 41.297, lon: 2.078, dist: 250 },
-      { lat: 38.774, lon: -9.134, dist: 250 },
-      { lat: 41.8, lon: 12.238, dist: 250 },
-      { lat: 37.936, lon: 23.944, dist: 250 }
-    ]
-  },
-  {
-    id: 'west-africa',
-    label: 'W. Africa',
-    center: [2.5, 9.0],
-    zoom: 4.4,
-    hubs: [
-      { lat: 9.007, lon: 7.263, dist: 250 },
-      { lat: 6.577, lon: 3.321, dist: 250 },
-      { lat: 5.605, lon: -0.167, dist: 250 },
-      { lat: 14.74, lon: -17.49, dist: 250 }
-    ]
-  },
-  {
-    id: 'east-africa',
-    label: 'E. Africa',
-    center: [36.0, 1.0],
-    zoom: 4.3,
-    hubs: [
-      { lat: -1.319, lon: 36.927, dist: 250 },
-      { lat: 8.978, lon: 38.799, dist: 250 },
-      { lat: -6.878, lon: 39.203, dist: 250 },
-      { lat: 0.542, lon: 32.444, dist: 250 }
-    ]
-  },
-  {
-    id: 'south-africa',
-    label: 'S. Africa',
-    center: [25.0, -26.0],
-    zoom: 4.3,
-    hubs: [
-      { lat: -26.139, lon: 28.246, dist: 250 },
-      { lat: -33.971, lon: 18.602, dist: 250 },
-      { lat: -29.614, lon: 31.119, dist: 250 }
-    ]
-  },
-  {
-    id: 'north-africa',
-    label: 'N. Africa',
-    center: [15.0, 29.0],
-    zoom: 4.0,
-    hubs: [
-      { lat: 30.121, lon: 31.405, dist: 250 },
-      { lat: 33.367, lon: -7.59, dist: 250 },
-      { lat: 36.851, lon: 10.227, dist: 250 },
-      { lat: 36.691, lon: 3.215, dist: 250 }
-    ]
-  },
-  {
-    id: 'me',
-    label: 'Middle East',
-    center: [46.5, 25.5],
-    zoom: 4.3,
-    hubs: [
-      { lat: 26.271, lon: 50.634, dist: 200 },
-      { lat: 23.593, lon: 58.284, dist: 200 },
-      { lat: 31.973, lon: 35.993, dist: 200 },
-      { lat: 33.821, lon: 35.488, dist: 200 }
-    ]
-  },
-  {
-    id: 'indian-subcontinent',
-    label: 'Indian Sub.',
-    center: [78.5, 21.0],
-    zoom: 4.1,
-    hubs: [
-      { lat: 26.824, lon: 75.812, dist: 220 },
-      { lat: 23.077, lon: 72.635, dist: 220 },
-      { lat: 17.24, lon: 78.429, dist: 220 },
-      { lat: 12.994, lon: 80.171, dist: 220 },
-      { lat: 6.927, lon: 79.861, dist: 220 },
-      { lat: 27.696, lon: 85.359, dist: 220 }
-    ]
-  },
-  {
-    id: 'asia-patches',
-    label: 'Asia Patches',
-    center: [104.0, 22.0],
-    zoom: 3.7,
-    hubs: [
-      { lat: 41.275, lon: 69.281, dist: 220 },
-      { lat: 21.028, lon: 105.854, dist: 220 },
-      { lat: 16.907, lon: 96.133, dist: 220 },
-      { lat: 34.693, lon: 135.502, dist: 220 },
-      { lat: 30.572, lon: 104.066, dist: 220 },
-      { lat: 15.87, lon: 108.33, dist: 220 }
-    ]
-  },
-  {
-    id: 'se-asia',
-    label: 'SE Asia',
-    center: [106.0, 6.0],
-    zoom: 4.0,
-    hubs: [
-      { lat: 2.745, lon: 101.71, dist: 220 },
-      { lat: 13.69, lon: 100.75, dist: 220 },
-      { lat: -6.125, lon: 106.656, dist: 220 },
-      { lat: 14.508, lon: 121.019, dist: 220 }
-    ]
-  },
-  {
-    id: 'east-asia',
-    label: 'East Asia',
-    center: [122.0, 29.0],
-    zoom: 3.8,
-    hubs: [
-      { lat: 37.46, lon: 126.441, dist: 220 },
-      { lat: 31.144, lon: 121.808, dist: 220 },
-      { lat: 23.392, lon: 113.299, dist: 220 },
-      { lat: 25.077, lon: 121.233, dist: 220 }
-    ]
-  }
+  { id: 'east-us', label: 'East US', center: [-77.0, 38.0], zoom: 4.3, hubs: [{ lat: 40.641, lon: -73.778, dist: 250 }, { lat: 38.944, lon: -77.456, dist: 250 }, { lat: 33.64, lon: -84.427, dist: 250 }, { lat: 25.795, lon: -80.29, dist: 250 }] },
+  { id: 'central-us', label: 'Central US', center: [-94.0, 38.5], zoom: 4.2, hubs: [{ lat: 41.978, lon: -87.904, dist: 250 }, { lat: 32.897, lon: -97.038, dist: 250 }, { lat: 29.984, lon: -95.341, dist: 250 }, { lat: 39.861, lon: -104.673, dist: 250 }] },
+  { id: 'west-us', label: 'West US', center: [-118.5, 39.5], zoom: 4.2, hubs: [{ lat: 33.942, lon: -118.408, dist: 250 }, { lat: 37.619, lon: -122.375, dist: 250 }, { lat: 33.434, lon: -112.012, dist: 250 }, { lat: 47.449, lon: -122.309, dist: 250 }] },
+  { id: 'canada', label: 'Canada', center: [-102.0, 52.0], zoom: 3.4, hubs: [{ lat: 43.677, lon: -79.631, dist: 250 }, { lat: 45.47, lon: -73.741, dist: 250 }, { lat: 51.114, lon: -114.02, dist: 250 }, { lat: 49.195, lon: -123.182, dist: 250 }, { lat: 53.31, lon: -113.58, dist: 250 }] },
+  { id: 'mexico', label: 'Mexico', center: [-101.5, 22.5], zoom: 4.4, hubs: [{ lat: 19.436, lon: -99.072, dist: 250 }, { lat: 20.522, lon: -103.311, dist: 250 }, { lat: 25.778, lon: -100.107, dist: 250 }, { lat: 21.037, lon: -86.877, dist: 250 }, { lat: 20.677, lon: -105.254, dist: 250 }] },
+  { id: 'sa', label: 'SA', center: [-58.0, -18.0], zoom: 3.3, hubs: [{ lat: -23.435, lon: -46.473, dist: 250 }, { lat: -22.81, lon: -43.25, dist: 250 }, { lat: -15.871, lon: -47.919, dist: 250 }, { lat: -3.776, lon: -38.532, dist: 250 }, { lat: -34.822, lon: -58.536, dist: 250 }, { lat: -33.393, lon: -70.786, dist: 250 }, { lat: -12.022, lon: -77.114, dist: 250 }, { lat: 4.702, lon: -74.147, dist: 250 }] },
+  { id: 'west-europe', label: 'W. Europe', center: [-1.5, 49.5], zoom: 4.6, hubs: [{ lat: 51.5, lon: -0.12, dist: 250 }, { lat: 53.421, lon: -6.27, dist: 250 }, { lat: 48.856, lon: 2.352, dist: 250 }, { lat: 45.726, lon: 5.091, dist: 250 }] },
+  { id: 'central-europe', label: 'Central Eur.', center: [9.5, 49.0], zoom: 4.7, hubs: [{ lat: 50.11, lon: 8.68, dist: 250 }, { lat: 52.308, lon: 4.764, dist: 250 }, { lat: 48.11, lon: 16.57, dist: 250 }, { lat: 47.458, lon: 8.548, dist: 250 }] },
+  { id: 'east-europe', label: 'E. Europe', center: [23.0, 50.0], zoom: 4.3, hubs: [{ lat: 52.166, lon: 20.967, dist: 250 }, { lat: 50.088, lon: 14.421, dist: 250 }, { lat: 47.437, lon: 19.261, dist: 250 }, { lat: 44.571, lon: 26.085, dist: 250 }] },
+  { id: 'nordics', label: 'Nordics', center: [15.0, 60.5], zoom: 4.1, hubs: [{ lat: 59.651, lon: 17.918, dist: 250 }, { lat: 60.317, lon: 24.963, dist: 250 }, { lat: 60.194, lon: 11.1, dist: 250 }, { lat: 55.618, lon: 12.656, dist: 250 }] },
+  { id: 'iberia-med', label: 'Iberia & Med', center: [6.0, 40.5], zoom: 4.4, hubs: [{ lat: 40.493, lon: -3.566, dist: 250 }, { lat: 41.297, lon: 2.078, dist: 250 }, { lat: 38.774, lon: -9.134, dist: 250 }, { lat: 41.8, lon: 12.238, dist: 250 }, { lat: 37.936, lon: 23.944, dist: 250 }] },
+  { id: 'west-africa', label: 'W. Africa', center: [2.5, 9.0], zoom: 4.4, hubs: [{ lat: 9.007, lon: 7.263, dist: 250 }, { lat: 6.577, lon: 3.321, dist: 250 }, { lat: 5.605, lon: -0.167, dist: 250 }, { lat: 14.74, lon: -17.49, dist: 250 }] },
+  { id: 'east-africa', label: 'E. Africa', center: [36.0, 1.0], zoom: 4.3, hubs: [{ lat: -1.319, lon: 36.927, dist: 250 }, { lat: 8.978, lon: 38.799, dist: 250 }, { lat: -6.878, lon: 39.203, dist: 250 }, { lat: 0.542, lon: 32.444, dist: 250 }] },
+  { id: 'south-africa', label: 'S. Africa', center: [25.0, -26.0], zoom: 4.3, hubs: [{ lat: -26.139, lon: 28.246, dist: 250 }, { lat: -33.971, lon: 18.602, dist: 250 }, { lat: -29.614, lon: 31.119, dist: 250 }] },
+  { id: 'north-africa', label: 'N. Africa', center: [15.0, 29.0], zoom: 4.0, hubs: [{ lat: 30.121, lon: 31.405, dist: 250 }, { lat: 33.367, lon: -7.59, dist: 250 }, { lat: 36.851, lon: 10.227, dist: 250 }, { lat: 36.691, lon: 3.215, dist: 250 }] },
+  { id: 'me', label: 'Middle East', center: [46.5, 25.5], zoom: 4.3, hubs: [{ lat: 26.271, lon: 50.634, dist: 200 }, { lat: 23.593, lon: 58.284, dist: 200 }, { lat: 31.973, lon: 35.993, dist: 200 }, { lat: 33.821, lon: 35.488, dist: 200 }] },
+  { id: 'indian-subcontinent', label: 'Indian Sub.', center: [78.5, 21.0], zoom: 4.1, hubs: [{ lat: 26.824, lon: 75.812, dist: 220 }, { lat: 23.077, lon: 72.635, dist: 220 }, { lat: 17.24, lon: 78.429, dist: 220 }, { lat: 12.994, lon: 80.171, dist: 220 }, { lat: 6.927, lon: 79.861, dist: 220 }, { lat: 27.696, lon: 85.359, dist: 220 }] },
+  { id: 'asia-patches', label: 'Asia Patches', center: [104.0, 22.0], zoom: 3.7, hubs: [{ lat: 41.275, lon: 69.281, dist: 220 }, { lat: 21.028, lon: 105.854, dist: 220 }, { lat: 16.907, lon: 96.133, dist: 220 }, { lat: 34.693, lon: 135.502, dist: 220 }, { lat: 30.572, lon: 104.066, dist: 220 }, { lat: 15.87, lon: 108.33, dist: 220 }] },
+  { id: 'se-asia', label: 'SE Asia', center: [106.0, 6.0], zoom: 4.0, hubs: [{ lat: 2.745, lon: 101.71, dist: 220 }, { lat: 13.69, lon: 100.75, dist: 220 }, { lat: -6.125, lon: 106.656, dist: 220 }, { lat: 14.508, lon: 121.019, dist: 220 }] },
+  { id: 'east-asia', label: 'East Asia', center: [122.0, 29.0], zoom: 3.8, hubs: [{ lat: 37.46, lon: 126.441, dist: 220 }, { lat: 31.144, lon: 121.808, dist: 220 }, { lat: 23.392, lon: 113.299, dist: 220 }, { lat: 25.077, lon: 121.233, dist: 220 }] }
 ];
 
 function stableHashInt(str) {
@@ -457,26 +299,32 @@ function clampVal(val, min, max) {
   return Math.max(min, Math.min(max, val));
 }
 
+function findAirportByQuery(query) {
+  const q = String(query || '').trim().toUpperCase();
+  if (!q) return null;
+  return (
+    KNOWN_AIRPORTS.find(
+      (a) =>
+        a.code === q ||
+        a.iata === q ||
+        a.name.toUpperCase().includes(q) ||
+        a.city.toUpperCase().includes(q)
+    ) || null
+  );
+}
+
 function findAirportByCode(code) {
   if (!code) return null;
   const upper = String(code).trim().toUpperCase();
-  return KNOWN_AIRPORTS.find((a) => a.code === upper) || null;
+  return KNOWN_AIRPORTS.find((a) => a.code === upper || a.iata === upper) || null;
 }
 
 function formatAirportDisplay(code, name, fallbackLabel) {
   const matched = findAirportByCode(code);
-  if (matched) {
-    return `${matched.code} • ${matched.name}`;
-  }
-  if (code && name) {
-    return `${String(code).toUpperCase()} • ${name}`;
-  }
-  if (code) {
-    return String(code).toUpperCase();
-  }
-  if (name) {
-    return name;
-  }
+  if (matched) return `${matched.code} • ${matched.name}`;
+  if (code && name) return `${String(code).toUpperCase()} • ${name}`;
+  if (code) return String(code).toUpperCase();
+  if (name) return name;
   return fallbackLabel;
 }
 
@@ -500,6 +348,98 @@ function escapeHtml(value) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+// Search, filter & QoL state
+let useMetricUnits = false;
+let isLivePaused = false;
+let routeFromQuery = '';
+let routeToQuery = '';
+let modelFilterQuery = '';
+let modelPresetSelect = 'ALL';
+let isResolvingRoutes = false;
+let matchedRouteFlightIds = new Set();
+
+function formatAltitudePair(altMeters) {
+  const m = Math.max(0, Math.round(Number(altMeters) || 0));
+  const ft = Math.round(m / FEET_TO_METERS);
+  return useMetricUnits ? `${m}m (${ft} ft)` : `${ft} ft (${m}m)`;
+}
+
+function formatSpeedLabel(speedKnots) {
+  const kt = Math.max(0, Math.round(Number(speedKnots) || 0));
+  const kmh = Math.round(kt * 1.852);
+  return useMetricUnits ? `${kmh} km/h` : `${kt} kt`;
+}
+
+function matchesModelFilter(flight) {
+  const textQ = modelFilterQuery.trim().toUpperCase();
+  const preset = modelPresetSelect;
+  const typeCode = String(flight.aircraftType || '').toUpperCase();
+  const modelName = String(flight.model || '').toUpperCase();
+  const makerName = String(flight.maker || '').toUpperCase();
+  const meshKey = resolveModelKey(typeCode).toUpperCase();
+
+  if (preset && preset !== 'ALL') {
+    if (preset === 'HEAVY') {
+      if (!['A340', 'A350', 'A380', 'B777', 'B787', 'B747'].includes(meshKey) && !typeCode.startsWith('A33')) {
+        return false;
+      }
+    } else if (preset === 'REGIONAL') {
+      if (meshKey !== 'REGIONAL' && !typeCode.startsWith('AT')) return false;
+    } else if (preset === 'GA') {
+      if (meshKey !== 'CESSNA') return false;
+    } else {
+      const targetPrefix = preset.toUpperCase();
+      if (!typeCode.startsWith(targetPrefix) && !modelName.includes(targetPrefix) && meshKey !== targetPrefix) {
+        return false;
+      }
+    }
+  }
+
+  if (!textQ) return true;
+  return (
+    typeCode.includes(textQ) ||
+    modelName.includes(textQ) ||
+    makerName.includes(textQ) ||
+    meshKey.includes(textQ)
+  );
+}
+
+function airportFieldMatches(codeVal, nameVal, query) {
+  const q = String(query || '').trim().toUpperCase();
+  if (!q) return true;
+  const hay = `${codeVal || ''} ${nameVal || ''}`.toUpperCase();
+  if (hay.includes(q)) return true;
+  const matchedAirport = findAirportByQuery(q);
+  if (!matchedAirport) return false;
+  return (
+    hay.includes(matchedAirport.code) ||
+    hay.includes(matchedAirport.iata) ||
+    hay.includes(matchedAirport.city.toUpperCase())
+  );
+}
+
+function matchesRouteSearch(flight) {
+  const hasFrom = Boolean(routeFromQuery.trim());
+  const hasTo = Boolean(routeToQuery.trim());
+  if (!hasFrom && !hasTo) return true;
+
+  const fromOk = !hasFrom || airportFieldMatches(flight.originIcao, flight.originName, routeFromQuery);
+  const toOk = !hasTo || airportFieldMatches(flight.destinationIcao, flight.destinationName, routeToQuery);
+  return fromOk && toOk;
+}
+
+function getFilteredFlights() {
+  const hasRouteQuery = Boolean(routeFromQuery.trim() || routeToQuery.trim());
+  const hasModelQuery = Boolean(modelFilterQuery.trim() || (modelPresetSelect && modelPresetSelect !== 'ALL'));
+  if (!hasRouteQuery && !hasModelQuery) return flights;
+
+  return flights.filter((f) => {
+    const modelOk = !hasModelQuery || matchesModelFilter(f);
+    const routeOk = !hasRouteQuery || matchesRouteSearch(f);
+    return modelOk && routeOk;
+  });
 }
 
 function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
@@ -530,7 +470,7 @@ function normalizeFlight(raw, fetchedAtMs = Date.now(), regionId = 'custom') {
   const callsign = String(rawCallsign).trim() || 'FLT';
   const hex = String(raw.hex || raw.icao24 || raw.id || `${callsign}_${lng}_${lat}`).trim().toUpperCase();
   const reg = raw.r ? String(raw.r).trim().toUpperCase() : 'N/A';
-  const typeCode = raw.t ? String(raw.t).trim().toUpperCase() : 'A359';
+  const typeCode = raw.t ? String(raw.t).trim().toUpperCase() : 'A320';
   const rawDesc = raw.desc ? String(raw.desc).trim() : '';
   const details = resolveAircraftDetails(typeCode, rawDesc);
 
@@ -598,11 +538,7 @@ function computeFlightState(flight) {
       ? 0
       : Math.max(0, Math.min(13500, Math.round(baseAlt + vRateMps * elapsedSec)));
 
-  return {
-    lng: pos.lng,
-    lat: pos.lat,
-    alt: liveAlt
-  };
+  return { lng: pos.lng, lat: pos.lat, alt: liveAlt };
 }
 
 function getScaledModelAltitudeMeters(stateOrFlight) {
@@ -675,7 +611,7 @@ function getFlightProgressAndRoute(flight, currentPos) {
     departureLabel: hasKnownOrigin ? formatClockTime(depMs) : 'Est.',
     etaLabel: hasKnownDest ? formatClockTime(etaMs) : 'Est.',
     remainingLabel: hasKnownDest ? formatDuration(remainingSec) : `~${formatDuration(remainingSec)} (est.)`,
-    distanceLabel: `${(remDistM / 1000).toFixed(0)} km`,
+    distanceLabel: useMetricUnits ? `${(remDistM / 1000).toFixed(0)} km` : `${(remDistM / 1852).toFixed(0)} NM`,
     progressPct,
     startLng,
     startLat,
@@ -689,24 +625,11 @@ const activeRegionIds = new Set();
 let customPoints = [];
 let selectedFlight = null;
 let show3DModel = false;
-// 'tail' | 'free' | 'underbody'
 let cameraMode = 'tail';
 
-// Tail cam relative offsets around aircraft heading/preset
-const tailOffsets = {
-  zoomDelta: 0,
-  dirDeltaDeg: 0,
-  angleDeltaDeg: 0
-};
+const tailOffsets = { zoomDelta: 0, dirDeltaDeg: 0, angleDeltaDeg: 0 };
+const freeCamState = { zoom: 15.0, bearing: 0, pitch: 55 };
 
-// Free cam explicit state (follows plane center while preserving user's zoom/bearing/pitch)
-const freeCamState = {
-  zoom: 15.0,
-  bearing: 0,
-  pitch: 55
-};
-
-let loadedGlbTemplate = null;
 let renderErrorLogged = false;
 let styleReady = false;
 let livePollTimer = null;
@@ -771,26 +694,36 @@ function createPlaneSilhouetteImageData(size = 64) {
 }
 
 function buildFlightsGeoJSON() {
-  const features = flights.map((f) => ({
-    type: 'Feature',
-    properties: {
-      id: f.id,
-      callsign: f.callsign,
-      heading: f.heading,
-      altFt: Math.round(f.alt / FEET_TO_METERS),
-      speedKt: f.speedKnots,
-      selected: selectedFlight && selectedFlight.id === f.id ? 1 : 0
-    },
-    geometry: {
-      type: 'Point',
-      coordinates: [f.lng, f.lat]
-    }
-  }));
+  const hasFilter = Boolean(
+    routeFromQuery.trim() ||
+      routeToQuery.trim() ||
+      modelFilterQuery.trim() ||
+      (modelPresetSelect && modelPresetSelect !== 'ALL')
+  );
 
-  return {
-    type: 'FeatureCollection',
-    features
-  };
+  const features = flights.map((f) => {
+    const matched = !hasFilter || (matchesRouteSearch(f) && matchesModelFilter(f));
+    const isSelected = selectedFlight && selectedFlight.id === f.id;
+    return {
+      type: 'Feature',
+      properties: {
+        id: f.id,
+        callsign: f.callsign,
+        modelCode: f.aircraftType,
+        heading: f.heading,
+        altM: f.alt,
+        speedKt: f.speedKnots,
+        selected: isSelected ? 1 : 0,
+        matched: matched ? 1 : 0
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [f.lng, f.lat]
+      }
+    };
+  });
+
+  return { type: 'FeatureCollection', features };
 }
 
 function syncPlaneSymbolLayer() {
@@ -819,10 +752,7 @@ function buildArcCoords(p1, p2, steps = 16) {
 
 function buildRouteGeoJSON(activeFlight) {
   if (!activeFlight) {
-    return {
-      type: 'FeatureCollection',
-      features: []
-    };
+    return { type: 'FeatureCollection', features: [] };
   }
 
   const currentPos = computeFlightState(activeFlight);
@@ -838,18 +768,12 @@ function buildRouteGeoJSON(activeFlight) {
       {
         type: 'Feature',
         properties: { id: activeFlight.id, segment: 'covered' },
-        geometry: {
-          type: 'LineString',
-          coordinates: buildArcCoords(start, current, 16)
-        }
+        geometry: { type: 'LineString', coordinates: buildArcCoords(start, current, 16) }
       },
       {
         type: 'Feature',
         properties: { id: activeFlight.id, segment: 'remaining' },
-        geometry: {
-          type: 'LineString',
-          coordinates: buildArcCoords(current, end, 16)
-        }
+        geometry: { type: 'LineString', coordinates: buildArcCoords(current, end, 16) }
       }
     ]
   };
@@ -950,55 +874,16 @@ function syncCameraSliderUI() {
   const aVal = document.getElementById('cam-angle-val');
 
   if (cameraMode === 'tail') {
-    if (hInput) {
-      hInput.min = '-3.0';
-      hInput.max = '2.5';
-      hInput.step = '0.1';
-      hInput.value = String(tailOffsets.zoomDelta.toFixed(1));
-    }
-    if (dInput) {
-      dInput.min = '-180';
-      dInput.max = '180';
-      dInput.step = '1';
-      dInput.value = String(tailOffsets.dirDeltaDeg);
-    }
-    if (aInput) {
-      aInput.min = '-55';
-      aInput.max = '10';
-      aInput.step = '1';
-      aInput.value = String(tailOffsets.angleDeltaDeg);
-    }
-    if (hVal) {
-      const sign = tailOffsets.zoomDelta > 0 ? '+' : '';
-      hVal.textContent = `${sign}${tailOffsets.zoomDelta.toFixed(1)}z`;
-    }
-    if (dVal) {
-      const sign = tailOffsets.dirDeltaDeg > 0 ? '+' : '';
-      dVal.textContent = `${sign}${tailOffsets.dirDeltaDeg}°`;
-    }
-    if (aVal) {
-      const sign = tailOffsets.angleDeltaDeg > 0 ? '+' : '';
-      aVal.textContent = `${sign}${tailOffsets.angleDeltaDeg}°`;
-    }
+    if (hInput) { hInput.min = '-3.0'; hInput.max = '2.5'; hInput.step = '0.1'; hInput.value = String(tailOffsets.zoomDelta.toFixed(1)); }
+    if (dInput) { dInput.min = '-180'; dInput.max = '180'; dInput.step = '1'; dInput.value = String(tailOffsets.dirDeltaDeg); }
+    if (aInput) { aInput.min = '-55'; aInput.max = '10'; aInput.step = '1'; aInput.value = String(tailOffsets.angleDeltaDeg); }
+    if (hVal) hVal.textContent = `${tailOffsets.zoomDelta > 0 ? '+' : ''}${tailOffsets.zoomDelta.toFixed(1)}z`;
+    if (dVal) dVal.textContent = `${tailOffsets.dirDeltaDeg > 0 ? '+' : ''}${tailOffsets.dirDeltaDeg}°`;
+    if (aVal) aVal.textContent = `${tailOffsets.angleDeltaDeg > 0 ? '+' : ''}${tailOffsets.angleDeltaDeg}°`;
   } else if (cameraMode === 'free') {
-    if (hInput) {
-      hInput.min = '11.5';
-      hInput.max = '18.0';
-      hInput.step = '0.1';
-      hInput.value = String(freeCamState.zoom.toFixed(1));
-    }
-    if (dInput) {
-      dInput.min = '0';
-      dInput.max = '360';
-      dInput.step = '1';
-      dInput.value = String(freeCamState.bearing);
-    }
-    if (aInput) {
-      aInput.min = '0';
-      aInput.max = '80';
-      aInput.step = '1';
-      aInput.value = String(freeCamState.pitch);
-    }
+    if (hInput) { hInput.min = '11.5'; hInput.max = '18.0'; hInput.step = '0.1'; hInput.value = String(freeCamState.zoom.toFixed(1)); }
+    if (dInput) { dInput.min = '0'; dInput.max = '360'; dInput.step = '1'; dInput.value = String(freeCamState.bearing); }
+    if (aInput) { aInput.min = '0'; aInput.max = '80'; dInput.step = '1'; aInput.value = String(freeCamState.pitch); }
     if (hVal) hVal.textContent = `z${freeCamState.zoom.toFixed(1)}`;
     if (dVal) dVal.textContent = `${freeCamState.bearing}°`;
     if (aVal) aVal.textContent = `${freeCamState.pitch}°`;
@@ -1026,59 +911,77 @@ map.on('error', (e) => {
 
 function createFallbackPlaneMesh() {
   const group = new THREE.Group();
-
   const body = new THREE.Mesh(
     new THREE.ConeGeometry(7.5, 44, 14),
     new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
   );
   body.rotation.x = Math.PI / 2;
-
   const wings = new THREE.Mesh(
     new THREE.BoxGeometry(50, 1.4, 11),
     new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.4 })
   );
   wings.position.z = 2;
-
   const tail = new THREE.Mesh(
     new THREE.BoxGeometry(2, 12, 7.5),
     new THREE.MeshStandardMaterial({ color: 0x0284c7 })
   );
   tail.position.set(0, 5, -17);
-
   group.add(body, wings, tail);
   return group;
 }
 
-function loadAirplaneModel(scene, onReady) {
-  const loader = new GLTFLoader();
-  loader.load(
-    './models/a320.glb',
-    (gltf) => {
-      try {
-        loadedGlbTemplate = gltf.scene;
-        const box = new THREE.Box3().setFromObject(loadedGlbTemplate);
-        const size = new THREE.Vector3();
-        box.getSize(size);
-        const maxDim = Math.max(size.x, size.y, size.z) || 1;
-        const normScale = 45 / maxDim;
-        loadedGlbTemplate.scale.setScalar(normScale);
+function normalizeAndCloneTemplate(template) {
+  let instance;
+  try {
+    instance = cloneSkinnedScene(template);
+  } catch {
+    instance = template.clone(true);
+  }
+  instance.visible = true;
+  return instance;
+}
 
-        scene.add(loadedGlbTemplate);
-        onReady(loadedGlbTemplate);
-      } catch (err) {
-        console.warn('GLB setup fallback:', err.message);
-        const fallback = createFallbackPlaneMesh();
-        scene.add(fallback);
-        onReady(fallback);
-      }
-    },
-    undefined,
-    () => {
-      const fallback = createFallbackPlaneMesh();
-      scene.add(fallback);
-      onReady(fallback);
+function loadRawGltfTemplate(url) {
+  const loader = new GLTFLoader();
+  return new Promise((resolve) => {
+    loader.load(
+      url,
+      (gltf) => {
+        try {
+          const root = gltf.scene;
+          const box = new THREE.Box3().setFromObject(root);
+          const size = new THREE.Vector3();
+          box.getSize(size);
+          const maxDim = Math.max(size.x, size.y, size.z) || 1;
+          root.scale.setScalar(45 / maxDim);
+          resolve(root);
+        } catch {
+          resolve(null);
+        }
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+}
+
+async function getAircraftModelInstance(typeCode) {
+  const desiredKey = resolveModelKey(typeCode);
+  const candidateKeys = desiredKey === 'a320' ? ['a320'] : [desiredKey, 'a320'];
+
+  for (const key of candidateKeys) {
+    if (!modelTemplateCache.has(key)) {
+      const url = MODEL_FILES[key] || MODEL_FILES.a320;
+      const loaded = await loadRawGltfTemplate(url);
+      modelTemplateCache.set(key, loaded);
     }
-  );
+    const cachedTemplate = modelTemplateCache.get(key);
+    if (cachedTemplate) {
+      return normalizeAndCloneTemplate(cachedTemplate);
+    }
+  }
+
+  return createFallbackPlaneMesh();
 }
 
 const plane3DLayer = {
@@ -1095,10 +998,8 @@ const plane3DLayer = {
       this.scene.add(light, new THREE.AmbientLight(0xffffff, 0.9));
 
       this.planeMesh = null;
-      loadAirplaneModel(this.scene, (mesh) => {
-        this.planeMesh = mesh;
-        if (selectedFlight && show3DModel) map.triggerRepaint();
-      });
+      this.activeMeshKey = '';
+      this.loadToken = 0;
 
       this.renderer = new THREE.WebGLRenderer({
         canvas: mapInstance.getCanvas(),
@@ -1113,8 +1014,38 @@ const plane3DLayer = {
       }
     }
   },
+  syncSelectedModel(flight) {
+    if (!this.scene) return;
+    if (!flight || !show3DModel) {
+      this.loadToken += 1;
+      if (this.planeMesh) {
+        this.scene.remove(this.planeMesh);
+        this.planeMesh = null;
+      }
+      this.activeMeshKey = '';
+      return;
+    }
+
+    const modelKey = resolveModelKey(flight.aircraftType);
+    const meshSignature = `${flight.id}:${modelKey}`;
+    if (this.planeMesh && this.activeMeshKey === meshSignature) return;
+
+    const token = ++this.loadToken;
+    getAircraftModelInstance(flight.aircraftType).then((instance) => {
+      if (token !== this.loadToken || !show3DModel || !selectedFlight || selectedFlight.id !== flight.id) {
+        return;
+      }
+      if (this.planeMesh) this.scene.remove(this.planeMesh);
+      this.planeMesh = instance;
+      this.activeMeshKey = meshSignature;
+      this.scene.add(this.planeMesh);
+      map.triggerRepaint();
+    });
+  },
   render(gl, matrix) {
-    if (!selectedFlight || !show3DModel || !this.planeMesh || !this.renderer) return;
+    if (!selectedFlight || !show3DModel || !this.renderer) return;
+    this.syncSelectedModel(selectedFlight);
+    if (!this.planeMesh) return;
 
     try {
       const liveState = computeFlightState(selectedFlight);
@@ -1155,6 +1086,97 @@ const plane3DLayer = {
   }
 };
 
+function renderSearchMatchesList() {
+  const listEl = document.getElementById('search-results-list');
+  if (!listEl) return;
+
+  const hasRoute = Boolean(routeFromQuery.trim() || routeToQuery.trim());
+  const hasModel = Boolean(modelFilterQuery.trim() || (modelPresetSelect && modelPresetSelect !== 'ALL'));
+
+  if (!hasRoute && !hasModel) {
+    listEl.style.display = 'none';
+    listEl.innerHTML = '';
+    return;
+  }
+
+  const matches = getFilteredFlights().slice(0, 8);
+  listEl.style.display = 'flex';
+
+  if (matches.length === 0) {
+    listEl.innerHTML = `<div style="font-size:11px;color:#94a3b8;padding:4px 2px;">${
+      isResolvingRoutes ? 'Checking callsign routes...' : 'No matching flights in loaded traffic.'
+    }</div>`;
+    return;
+  }
+
+  listEl.innerHTML = matches
+    .map((f) => {
+      const routeTag =
+        f.originIcao || f.destinationIcao
+          ? `${escapeHtml(f.originIcao || '?')} → ${escapeHtml(f.destinationIcao || '?')}`
+          : 'Route pending';
+      return `
+        <button
+          type="button"
+          data-pick-flight="${escapeHtml(f.id)}"
+          style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;text-align:left;padding:5px 7px;border-radius:6px;border:1px solid rgba(148,163,184,0.22);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:11px;cursor:pointer;"
+        >
+          <span style="font-weight:700;color:#38bdf8;">${escapeHtml(f.callsign)}</span>
+          <span style="color:#cbd5e1;">${escapeHtml(f.aircraftType)}</span>
+          <span style="color:#94a3b8;font-size:10px;">${routeTag}</span>
+        </button>
+      `;
+    })
+    .join('');
+}
+
+async function resolveRoutesForAirportSearch() {
+  const hasRoute = Boolean(routeFromQuery.trim() || routeToQuery.trim());
+  if (!hasRoute || isResolvingRoutes || flights.length === 0) return;
+
+  const candidates = flights
+    .filter((f) => f.callsign && f.callsign !== 'FLT' && !f.originIcao && !f.destinationIcao)
+    .slice(0, 18);
+
+  if (candidates.length === 0) return;
+  isResolvingRoutes = true;
+  renderSearchMatchesList();
+
+  try {
+    await Promise.all(
+      candidates.map(async (f) => {
+        const key = String(f.callsign).trim().toUpperCase();
+        if (routeLookupCache.has(key)) {
+          const cached = routeLookupCache.get(key);
+          if (cached) applyRouteDataToFlight(f, cached);
+          return;
+        }
+        try {
+          const res = await fetch(`/api/flights?routeCallsign=${encodeURIComponent(key)}`, {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(4000)
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          routeLookupCache.set(key, data || null);
+          if (data && (data.origin || data.destination)) {
+            applyRouteDataToFlight(f, data);
+          }
+        } catch {
+          // Ignore individual route lookup timeout
+        }
+      })
+    );
+  } finally {
+    isResolvingRoutes = false;
+    const matchedNow = getFilteredFlights();
+    matchedRouteFlightIds = new Set(matchedNow.map((f) => f.id));
+    syncPlaneSymbolLayer();
+    renderSearchMatchesList();
+    updateTopRightStatus();
+  }
+}
+
 function updateTopRightStatus(msg = '') {
   const statusEl = document.getElementById('tr-region-status');
   if (!statusEl) return;
@@ -1163,13 +1185,27 @@ function updateTopRightStatus(msg = '') {
     return;
   }
   const activeNames = REGIONS.filter((r) => activeRegionIds.has(r.id)).map((r) => r.label);
-  const parts = [];
-  if (activeNames.length > 0) parts.push(activeNames.join(', '));
-  if (customPoints.length > 0) parts.push(`${customPoints.length} spot(s)`);
-  if (parts.length === 0) {
-    statusEl.textContent = 'Select a region or click the map';
+  const filtered = getFilteredFlights();
+  const hasFilter = Boolean(
+    routeFromQuery.trim() ||
+      routeToQuery.trim() ||
+      modelFilterQuery.trim() ||
+      (modelPresetSelect && modelPresetSelect !== 'ALL')
+  );
+
+  const countText = hasFilter
+    ? `${filtered.length}/${flights.length} shown`
+    : `${flights.length} flights`;
+  const pauseText = isLivePaused ? ' • PAUSED' : '';
+
+  const sourceParts = [];
+  if (activeNames.length > 0) sourceParts.push(activeNames.join(', '));
+  if (customPoints.length > 0) sourceParts.push(`${customPoints.length} spot(s)`);
+
+  if (sourceParts.length === 0 && flights.length === 0) {
+    statusEl.textContent = `Select a region or click the map${pauseText}`;
   } else {
-    statusEl.textContent = `${flights.length} flights • ${parts.join(' + ')}`;
+    statusEl.textContent = `${countText}${sourceParts.length ? ` • ${sourceParts.join(' + ')}` : ''}${pauseText}`;
   }
 }
 
@@ -1183,10 +1219,12 @@ function ensureTopRightRegionDropdown() {
   panel.style.top = '14px';
   panel.style.right = '14px';
   panel.style.zIndex = '35';
-  panel.style.width = '240px';
-  panel.style.padding = '8px 10px';
+  panel.style.width = '268px';
+  panel.style.maxHeight = 'calc(100vh - 32px)';
+  panel.style.overflowY = 'auto';
+  panel.style.padding = '9px 10px';
   panel.style.borderRadius = '10px';
-  panel.style.background = 'rgba(15, 23, 42, 0.88)';
+  panel.style.background = 'rgba(15, 23, 42, 0.9)';
   panel.style.backdropFilter = 'blur(8px)';
   panel.style.border = '1px solid rgba(148, 163, 184, 0.25)';
   panel.style.boxShadow = '0 8px 24px rgba(0, 0, 0, 0.35)';
@@ -1198,14 +1236,15 @@ function ensureTopRightRegionDropdown() {
   ).join('');
 
   panel.innerHTML = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;">
-      <label for="tr-region-select" style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Region / Patch</label>
-      <button
-        id="tr-region-clear"
-        type="button"
-        style="padding:2px 6px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:10px;cursor:pointer;"
-      >Clear All</button>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+      <label for="tr-region-select" style="font-size:10px;text-transform:uppercase;letter-spacing:0.07em;color:#38bdf8;font-weight:700;">Region &amp; Search</label>
+      <div style="display:flex;gap:4px;">
+        <button id="qol-refresh-btn" type="button" title="Refresh now (R)" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.25);color:#bae6fd;font-size:10px;cursor:pointer;">Sync</button>
+        <button id="qol-pause-btn" type="button" title="Pause/resume polling" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#e2e8f0;font-size:10px;cursor:pointer;">Pause</button>
+        <button id="tr-region-clear" type="button" style="padding:2px 6px;border-radius:5px;border:1px solid rgba(248,113,113,0.4);background:rgba(127,29,29,0.45);color:#fecaca;font-size:10px;cursor:pointer;">Clear</button>
+      </div>
     </div>
+
     <select
       id="tr-region-select"
       style="width:100%;padding:5px 8px;border-radius:7px;border:1px solid rgba(148,163,184,0.35);background:#1e293b;color:#f8fafc;font-size:12px;font-weight:600;cursor:pointer;outline:none;"
@@ -1213,7 +1252,64 @@ function ensureTopRightRegionDropdown() {
       <option value="">-- Choose a region or patch --</option>
       ${optionsHtml}
     </select>
+
     <div id="tr-region-status" style="margin-top:5px;font-size:11px;color:#94a3b8;line-height:1.3;"></div>
+
+    <div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:5px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;">
+        <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;">Airport Route</span>
+        <button id="route-lookup-btn" type="button" style="padding:2px 6px;border-radius:4px;border:1px solid rgba(56,189,248,0.4);background:rgba(2,132,199,0.28);color:#e0f2fe;font-size:10px;cursor:pointer;">Lookup Routes</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+        <input
+          id="route-from-input"
+          type="text"
+          placeholder="From (EGLL / LHR)"
+          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+        />
+        <input
+          id="route-to-input"
+          type="text"
+          placeholder="To (KJFK / JFK)"
+          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+        />
+      </div>
+    </div>
+
+    <div style="margin-top:8px;padding-top:7px;border-top:1px solid rgba(148,163,184,0.18);display:flex;flex-direction:column;gap:5px;">
+      <span style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;">Plane Model Filter</span>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+        <select
+          id="model-preset-select"
+          style="width:100%;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+        >
+          <option value="ALL">All Models</option>
+          <option value="A380">Airbus A380</option>
+          <option value="A350">Airbus A350</option>
+          <option value="B787">Boeing 787</option>
+          <option value="B777">Boeing 777</option>
+          <option value="B747">Boeing 747</option>
+          <option value="B737">Boeing 737</option>
+          <option value="A320">Airbus A320/Neo</option>
+          <option value="HEAVY">All Widebodies</option>
+          <option value="REGIONAL">Regional Jets</option>
+          <option value="GA">Cessna / GA</option>
+        </select>
+        <input
+          id="model-search-input"
+          type="text"
+          placeholder="Type e.g. A359, B789"
+          style="width:100%;box-sizing:border-box;padding:4px 6px;border-radius:6px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#f8fafc;font-size:11px;outline:none;"
+        />
+      </div>
+    </div>
+
+    <div id="search-results-list" style="display:none;flex-direction:column;gap:4px;margin-top:7px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);"></div>
+
+    <div style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);display:flex;align-items:center;justify-content:space-between;gap:6px;">
+      <button id="qol-units-btn" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#e2e8f0;font-size:10px;font-weight:600;cursor:pointer;">Units: FT / KT</button>
+      <button id="qol-reset-filters-btn" type="button" style="padding:3px 7px;border-radius:5px;border:1px solid rgba(148,163,184,0.3);background:#1e293b;color:#cbd5e1;font-size:10px;cursor:pointer;">Reset Filters</button>
+    </div>
   `;
 
   document.body.appendChild(panel);
@@ -1239,6 +1335,65 @@ function ensureTopRightRegionDropdown() {
     if (selectEl) selectEl.value = '';
     clearSelectedFlight();
     syncPlaneSymbolLayer();
+    renderSearchMatchesList();
+    updateTopRightStatus();
+  });
+
+  document.getElementById('qol-refresh-btn')?.addEventListener('click', () => {
+    refreshActiveSources(true);
+  });
+
+  document.getElementById('qol-pause-btn')?.addEventListener('click', (e) => {
+    isLivePaused = !isLivePaused;
+    e.currentTarget.textContent = isLivePaused ? 'Resume' : 'Pause';
+    e.currentTarget.style.borderColor = isLivePaused ? '#f59e0b' : 'rgba(148,163,184,0.35)';
+    updateTopRightStatus();
+  });
+
+  document.getElementById('qol-units-btn')?.addEventListener('click', (e) => {
+    useMetricUnits = !useMetricUnits;
+    e.currentTarget.textContent = useMetricUnits ? 'Units: M / KM/H' : 'Units: FT / KT';
+    if (selectedFlight) {
+      updateFlightHud(selectedFlight, computeFlightState(selectedFlight));
+    }
+  });
+
+  const applyFilterChange = () => {
+    routeFromQuery = document.getElementById('route-from-input')?.value || '';
+    routeToQuery = document.getElementById('route-to-input')?.value || '';
+    modelFilterQuery = document.getElementById('model-search-input')?.value || '';
+    modelPresetSelect = document.getElementById('model-preset-select')?.value || 'ALL';
+    syncPlaneSymbolLayer();
+    renderSearchMatchesList();
+    updateTopRightStatus();
+  };
+
+  document.getElementById('route-from-input')?.addEventListener('input', applyFilterChange);
+  document.getElementById('route-to-input')?.addEventListener('input', applyFilterChange);
+  document.getElementById('model-search-input')?.addEventListener('input', applyFilterChange);
+  document.getElementById('model-preset-select')?.addEventListener('change', applyFilterChange);
+
+  document.getElementById('route-lookup-btn')?.addEventListener('click', () => {
+    applyFilterChange();
+    resolveRoutesForAirportSearch();
+  });
+
+  document.getElementById('qol-reset-filters-btn')?.addEventListener('click', () => {
+    routeFromQuery = '';
+    routeToQuery = '';
+    modelFilterQuery = '';
+    modelPresetSelect = 'ALL';
+    matchedRouteFlightIds.clear();
+    const fromEl = document.getElementById('route-from-input');
+    const toEl = document.getElementById('route-to-input');
+    const searchEl = document.getElementById('model-search-input');
+    const presetEl = document.getElementById('model-preset-select');
+    if (fromEl) fromEl.value = '';
+    if (toEl) toEl.value = '';
+    if (searchEl) searchEl.value = '';
+    if (presetEl) presetEl.value = 'ALL';
+    syncPlaneSymbolLayer();
+    renderSearchMatchesList();
     updateTopRightStatus();
   });
 
@@ -1255,9 +1410,7 @@ function syncCameraModeButtons() {
   }
 
   const modeRow = document.getElementById('cam-mode-row');
-  if (modeRow) {
-    modeRow.style.display = show3DModel ? 'flex' : 'none';
-  }
+  if (modeRow) modeRow.style.display = show3DModel ? 'flex' : 'none';
 
   document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
     const active = btn.getAttribute('data-cam-mode') === cameraMode;
@@ -1291,6 +1444,17 @@ function handleCameraSliderChange(e) {
 document.addEventListener('input', handleCameraSliderChange);
 
 document.addEventListener('click', (e) => {
+  const pickBtn = e.target instanceof Element ? e.target.closest('[data-pick-flight]') : null;
+  if (pickBtn) {
+    const targetId = pickBtn.getAttribute('data-pick-flight');
+    const found = flights.find((f) => f.id === targetId);
+    if (found) {
+      selectFlight(found);
+      map.flyTo({ center: [found.lng, found.lat], zoom: Math.max(map.getZoom(), 6.5), duration: 700 });
+    }
+    return;
+  }
+
   const target = e.target instanceof Element ? e.target.closest('#toggle-3d-btn, [data-cam-mode], #cam-reset-btn') : null;
   if (!target || !selectedFlight) return;
 
@@ -1301,7 +1465,10 @@ document.addEventListener('click', (e) => {
       tailOffsets.zoomDelta = 0;
       tailOffsets.dirDeltaDeg = 0;
       tailOffsets.angleDeltaDeg = 0;
+      plane3DLayer.syncSelectedModel(selectedFlight);
       updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+    } else {
+      plane3DLayer.syncSelectedModel(null);
     }
     syncCameraModeButtons();
     syncCameraSliderUI();
@@ -1336,6 +1503,22 @@ document.addEventListener('click', (e) => {
   syncCameraModeButtons();
   syncCameraSliderUI();
   updateAircraftCamera(selectedFlight, computeFlightState(selectedFlight), true);
+});
+
+document.addEventListener('keydown', (e) => {
+  const activeTag = document.activeElement?.tagName?.toLowerCase();
+  const isTyping = activeTag === 'input' || activeTag === 'select' || activeTag === 'textarea';
+
+  if (e.key === '/' && !isTyping) {
+    e.preventDefault();
+    document.getElementById('route-from-input')?.focus();
+  } else if (e.key === 'Escape') {
+    if (selectedFlight) clearSelectedFlight();
+  } else if ((e.key === 'r' || e.key === 'R') && !isTyping) {
+    refreshActiveSources(true);
+  } else if (e.key === '3' && !isTyping && selectedFlight) {
+    document.getElementById('toggle-3d-btn')?.click();
+  }
 });
 
 function ensurePersistentCameraBar(parentEl) {
@@ -1398,7 +1581,6 @@ function updateFlightHud(flight, currentState) {
   dockCompassNextToInfoBox();
 
   const scaledAlt = getScaledModelAltitudeMeters(currentState);
-  const realAltFt = Math.round(currentState.alt / FEET_TO_METERS);
   const vRate = flight.verticalRateFpm || 0;
   const vRateLabel =
     currentState.alt <= GROUND_THRESHOLD_M
@@ -1410,6 +1592,7 @@ function updateFlightHud(flight, currentState) {
           : '0 fpm';
   const routeInfo = getFlightProgressAndRoute(flight, currentState);
   const acDetails = resolveAircraftDetails(flight.aircraftType, flight.model);
+  const modelKey = resolveModelKey(flight.aircraftType);
 
   const callsignEl = document.getElementById('flight-callsign');
   const detailsEl = document.getElementById('flight-details');
@@ -1456,9 +1639,10 @@ function updateFlightHud(flight, currentState) {
         <div style="padding:7px 9px;border-radius:8px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);">
           <div style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:#38bdf8;font-weight:700;margin-bottom:4px;">Aircraft &amp; Telemetry</div>
           <div><b>Maker:</b> ${escapeHtml(acDetails.maker)} &nbsp;|&nbsp; <b>Model:</b> ${escapeHtml(acDetails.model)}</div>
-          <div><b>Type:</b> ${escapeHtml(acDetails.code)} &nbsp;|&nbsp; <b>Reg:</b> ${escapeHtml(flight.reg)} &nbsp;|&nbsp; <b>ICAO:</b> ${escapeHtml(flight.hex)}</div>
-          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${currentState.alt}m (${realAltFt} ft)${show3DModel ? ` • <b>3D:</b> ${scaledAlt}m` : ''}</div>
-          <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${flight.speedKnots} kt • <b>Hdg:</b> ${flight.heading}°</div>
+          <div><b>Type:</b> ${escapeHtml(acDetails.code)} &nbsp;|&nbsp; <b>Mesh:</b> ${escapeHtml(modelKey)}.glb</div>
+          <div><b>Reg:</b> ${escapeHtml(flight.reg)} &nbsp;|&nbsp; <b>ICAO:</b> ${escapeHtml(flight.hex)}</div>
+          <div><b>Squawk:</b> ${escapeHtml(flight.squawk)} &nbsp;|&nbsp; <b>Alt:</b> ${escapeHtml(formatAltitudePair(currentState.alt))}${show3DModel ? ` • <b>3D:</b> ${scaledAlt}m` : ''}</div>
+          <div><b>V/S:</b> ${escapeHtml(vRateLabel)} • <b>Spd:</b> ${escapeHtml(formatSpeedLabel(flight.speedKnots))} • <b>Hdg:</b> ${flight.heading}°</div>
         </div>
       </div>
     `;
@@ -1562,6 +1746,7 @@ function selectFlight(flight) {
   tailOffsets.zoomDelta = 0;
   tailOffsets.dirDeltaDeg = 0;
   tailOffsets.angleDeltaDeg = 0;
+  plane3DLayer.syncSelectedModel(null);
 
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
@@ -1573,6 +1758,7 @@ function clearSelectedFlight() {
   selectedFlight = null;
   show3DModel = false;
   cameraMode = 'tail';
+  plane3DLayer.syncSelectedModel(null);
   document.getElementById('cam-controls-wrapper')?.remove();
   syncPlaneSymbolLayer();
   syncFlightPathsLayer();
@@ -1604,12 +1790,14 @@ function stepLiveMotion(nowMs) {
     return;
   }
 
-  flights.forEach((flight) => {
-    const state = computeFlightState(flight);
-    flight.lng = state.lng;
-    flight.lat = state.lat;
-    flight.alt = state.alt;
-  });
+  if (!isLivePaused) {
+    flights.forEach((flight) => {
+      const state = computeFlightState(flight);
+      flight.lng = state.lng;
+      flight.lat = state.lat;
+      flight.alt = state.alt;
+    });
+  }
 
   if (nowMs - lastGeoJsonSyncMs >= 150) {
     lastGeoJsonSyncMs = nowMs;
@@ -1618,7 +1806,9 @@ function stepLiveMotion(nowMs) {
 
   if (selectedFlight) {
     const updated = flights.find((f) => f.id === selectedFlight.id) || selectedFlight;
-    const state = computeFlightState(updated);
+    const state = isLivePaused
+      ? { lng: updated.lng, lat: updated.lat, alt: updated.alt }
+      : computeFlightState(updated);
     selectedFlight = {
       ...updated,
       lng: state.lng,
@@ -1677,6 +1867,7 @@ function mergeFlightsData(incomingFlights, fetchedAtMs = Date.now(), regionId = 
 
   flights = merged;
   syncPlaneSymbolLayer();
+  renderSearchMatchesList();
   updateTopRightStatus();
 
   if (selectedFlight) {
@@ -1734,8 +1925,9 @@ async function fetchPointsForSource(points, regionId, labelText) {
   }
 }
 
-async function refreshActiveSources() {
+async function refreshActiveSources(force = false) {
   if (!styleReady || isFetching) return;
+  if (isLivePaused && !force) return;
 
   const activePoints = [];
   REGIONS.forEach((region) => {
@@ -1750,6 +1942,7 @@ async function refreshActiveSources() {
   if (activePoints.length === 0) return;
 
   isFetching = true;
+  if (force) updateTopRightStatus('Syncing live traffic...');
   try {
     for (const item of activePoints) {
       const ac = await fetchSinglePoint(item.pt).catch(() => []);
@@ -1759,6 +1952,7 @@ async function refreshActiveSources() {
     }
   } finally {
     isFetching = false;
+    updateTopRightStatus();
   }
 }
 
@@ -1811,15 +2005,8 @@ map.on('style.load', () => {
       type: 'line',
       source: 'flight-paths-source',
       filter: ['==', ['get', 'segment'], 'covered'],
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': '#38bdf8',
-        'line-width': 4,
-        'line-opacity': 0.96
-      }
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#38bdf8', 'line-width': 4, 'line-opacity': 0.96 }
     });
   }
 
@@ -1829,16 +2016,8 @@ map.on('style.load', () => {
       type: 'line',
       source: 'flight-paths-source',
       filter: ['==', ['get', 'segment'], 'remaining'],
-      layout: {
-        'line-cap': 'round',
-        'line-join': 'round'
-      },
-      paint: {
-        'line-color': '#7dd3fc',
-        'line-width': 3.5,
-        'line-opacity': 0.85,
-        'line-dasharray': [2.5, 2.5]
-      }
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#7dd3fc', 'line-width': 3.5, 'line-opacity': 0.85, 'line-dasharray': [2.5, 2.5] }
     });
   }
 
@@ -1868,6 +2047,14 @@ map.on('style.load', () => {
         'icon-rotation-alignment': 'map',
         'icon-allow-overlap': true,
         'icon-ignore-placement': true
+      },
+      paint: {
+        'icon-opacity': [
+          'case',
+          ['==', ['get', 'matched'], 1],
+          1.0,
+          0.2
+        ]
       }
     });
 
@@ -1879,7 +2066,9 @@ map.on('style.load', () => {
       hoverTooltip.style.display = 'block';
       hoverTooltip.style.left = `${e.point.x + 14}px`;
       hoverTooltip.style.top = `${e.point.y - 10}px`;
-      hoverTooltip.textContent = `${props.callsign} • ${props.altFt} ft • ${props.speedKt} kt`;
+      const altText = formatAltitudePair(props.altM).split(' ')[0] + (useMetricUnits ? 'm' : ' ft');
+      const spdText = formatSpeedLabel(props.speedKt);
+      hoverTooltip.textContent = `${props.callsign} (${props.modelCode || ''}) • ${altText} • ${spdText}`;
     });
 
     map.on('mouseleave', 'live-planes-layer', () => {
@@ -1896,7 +2085,7 @@ map.on('style.load', () => {
   syncFlightPathsLayer();
 
   if (!livePollTimer) {
-    livePollTimer = setInterval(refreshActiveSources, LIVE_POLL_INTERVAL_MS);
+    livePollTimer = setInterval(() => refreshActiveSources(false), LIVE_POLL_INTERVAL_MS);
   }
 });
 
